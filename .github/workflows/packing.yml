@@ -23,7 +23,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: packing
           path: dist/packing/packing.js
@@ -36,7 +36,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: packing
       - name: Publish tested worker

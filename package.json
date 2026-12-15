@@ -1,0 +1,26 @@
+{
+    "name": "@jasara/conveyr-ui-extensions",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "exports": {
+        ".": {
+            "types": "./dist/sdk/index.d.ts",
+            "import": "./dist/sdk/index.js"
+        }
+    },
+    "files": ["dist/sdk"],
+    "scripts": {
+        "dev": "node scripts/packing.mjs --serve",
+        "check-types": "tsc --noEmit",
+        "build": "npm run check-types && tsc -p tsconfig.sdk.json && node scripts/packing.mjs",
+        "test": "npm run build && node --test tests/*.test.mjs"
+    },
+    "dependencies": {
+        "@remote-dom/core": "^1.12.1"
+    },
+    "devDependencies": {
+        "esbuild": "^0.28.2",
+        "typescript": "^6.0.3"
+    }
+}

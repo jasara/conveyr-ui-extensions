@@ -6,6 +6,13 @@ import {
     type RemoteMutationRecord,
 } from '@remote-dom/core';
 
+export { fetchConveyrSignature, SignatureError, type PartnerRequest, type SignedRequest } from './signature.js';
+
+export interface Listing {
+    id: string
+    sku: string
+}
+
 export interface Order {
     number: string
     destination: string
@@ -14,6 +21,7 @@ export interface Order {
 
 type HostMessage =
     | { type: 'context', order: Order }
+    | { type: 'listing', listing: Listing }
     | { type: 'input', id: string, value: string }
     | { type: 'click', id: string, request: number };
 
@@ -47,6 +55,14 @@ function mutations(previous: readonly Component[], next: readonly Component[]): 
 }
 
 export function defineOrderExtension(setup: (order: Readonly<Order>) => Render): void {
+    defineExtension(message => message.type === 'context' ? setup(message.order) : undefined);
+}
+
+export function defineListingExtension(setup: (listing: Readonly<Listing>) => Render): void {
+    defineExtension(message => message.type === 'listing' ? setup(message.listing) : undefined);
+}
+
+function defineExtension(setup: (message: HostMessage) => Render | undefined): void {
     let render: Render | undefined;
     let components: readonly Component[] = [];
 
@@ -76,12 +92,14 @@ export function defineOrderExtension(setup: (order: Readonly<Order>) => Render):
     }
 
     self.addEventListener('message', ({ data }: MessageEvent<HostMessage>) => {
-        if (data.type === 'context') {
-            render = setup(data.order);
+        if (data.type === 'context' || data.type === 'listing') {
+            render = setup(data);
             refresh();
 
             return;
         }
+
+        if (data.type !== 'click' && data.type !== 'input') return;
 
         const component = components.find(item => item.id === data.id);
 

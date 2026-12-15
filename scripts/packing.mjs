@@ -9,7 +9,15 @@ const options = {
 };
 
 if (process.argv.includes('--serve')) {
-    const server = await context({ ...options, write: false });
+    const { startDemoServices } = await import('./demo-services.mjs');
+    startDemoServices();
+    const server = await context({
+        ...options,
+        entryPoints: { packing: 'examples/packing/index.ts', listing: 'examples/listing/index.ts' },
+        outdir: 'dist/dev',
+        outfile: undefined,
+        write: false,
+    });
     await server.serve({ host: '127.0.0.1', port: 4387, cors: { origin: ['*'] } });
     process.stdout.write('Packing extension available at http://127.0.0.1:4387/packing.js\n');
 } else {

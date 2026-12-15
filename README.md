@@ -1,6 +1,6 @@
 # Conveyr UI extensions
 
-This repository contains a worker SDK and a packing-note example. The example uses synthetic orders and simulates a save. It needs no backend credentials or Conveyr UI checkout to build.
+This repository contains a worker SDK, a packing-note example and a local signed listing editor. The examples use synthetic data. It needs no backend credentials or Conveyr UI checkout to build.
 
 ## Run the example
 
@@ -14,6 +14,16 @@ npm run dev
 The development server binds to `127.0.0.1:4387` and serves the self-contained worker at `/packing.js`. It rebuilds on request. Keep it running, start the Conveyr UI dev server in its own checkout, then open **Admin → UI Extension Demo** at `/admin/ui-extension-demo` as a developer. Refresh the page after editing the example.
 
 Try changing the order, editing a packing note during a save and clicking **Test blocked markup**. The five rejected changes come from `examples/packing/probe.ts`, which deliberately bypasses the SDK to exercise the host's validation.
+
+## Signed listing demo
+
+In the UI development server, select **Open signed listing demo**, then **Load listing**. Change the title, select **Update listing** and load it again. The example uses `defineListingExtension` in `examples/listing/index.ts`. The partner stores the title in memory until you restart the server.
+
+`npm run dev` starts three loopback services. Port 4387 serves the worker bundles, 4388 simulates the Conveyr signing endpoint for a fixed demo user and grant, and 4389 simulates the partner. The two API fixtures share a disposable server-side key. Never expose these fixtures outside local development. They have no real authentication or account store.
+
+The host grants the listing worker two exact partner URLs. On a button click the extension calls `fetchConveyrSignature({ method: 'POST', url, payload })`. The host checks the manifest, grants, destination and active click before invoking its signer. It sends back a serialized `body` and a `signature`. Forward the body unchanged with the `Conveyr-Signature` header using `credentials: 'omit'` and `redirect: 'error'`. The worker cannot reach the signer directly.
+
+The provisional protocol uses `v1=` followed by the lowercase hex HMAC-SHA256 of the exact UTF-8 request body. The partner fixture verifies the signature, identity, grant, method, URL, payload, 60-second lifetime and single-use nonce. It treats the opaque browser origin as untrusted. Production integrations need real installation and user authorization, linked partner accounts, protected signing keys and shared replay protection. The local listing demo is excluded from the release asset.
 
 ## Write an extension
 

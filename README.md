@@ -32,15 +32,10 @@ The SDK runs in a worker with an opaque origin and restrictive CSP. Bundle all i
 
 `npm run build` produces the SDK module and declarations in `dist/sdk/` and a standalone classic worker in `dist/packing/packing.js`. The package is private. Use `npm pack` after building to test the SDK in another project.
 
-## Deployment
+## Release and deployment
 
-Deploy the worker separately as plain text at `/ui-extensions/packing.txt` on the UI origin. For example, when assembling a UI image, copy the worker into the UI build output before packaging it. Set `UI_DIST` to the path of the frontend’s built `dist` directory first.
+Push a version tag such as `v0.1.0` to run the release workflow. It builds and tests the worker, then publishes that exact `packing.js` as a GitHub release asset. Use a new tag for each release.
 
-```sh
-mkdir -p "${UI_DIST:?Set UI_DIST to the UI build directory}/ui-extensions"
-cp dist/packing/packing.js "$UI_DIST/ui-extensions/packing.txt"
-```
+The Conveyr UI build fetches a pinned release with its GitHub App token and checks the SHA-256 digest before packaging the worker as `dist/ui-extensions/packing.txt`. Update the version and digest in the frontend's `bin/fetch-packing-extension.sh` to adopt a release. The browser fetches plain text from the UI origin without GitHub credentials. The host passes that text to the sandbox for worker creation.
 
-Serve the file with `Content-Type: text/plain` and `X-Content-Type-Options: nosniff`. Keep the bundle outside the application's module graph.
-
-To change the address, set `VITE_UI_EXTENSION_URL` when starting or building Conveyr UI. An external origin must be allowed by the host's `connect-src` and must allow cross-origin reads. The host fetches without credentials or redirects, rejects HTML fallbacks, and passes the source to a sandboxed frame for worker creation.
+To test a different bundle, set `VITE_UI_EXTENSION_URL` when starting or building the UI. An external origin must be allowed by the host's `connect-src` and must allow cross-origin reads. The host rejects redirects and HTML fallbacks.

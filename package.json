@@ -22,6 +22,7 @@
     },
     "devDependencies": {
         "esbuild": "^0.28.2",
+        "fflate": "^0.8.4",
         "typescript": "^6.0.3"
     }
 }

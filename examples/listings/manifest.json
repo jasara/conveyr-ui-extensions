@@ -1,0 +1,8 @@
+{
+    "version": "1.0.0",
+    "protocol_version": 1,
+    "extensions": [
+        { "target": "listing.details", "entry": "listings.js" },
+        { "target": "dashboard", "entry": "listings.js" }
+    ]
+}

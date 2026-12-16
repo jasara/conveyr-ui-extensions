@@ -1,4 +1,6 @@
+import { readFile, writeFile } from 'node:fs/promises';
 import { build, context } from 'esbuild';
+import { zipSync } from 'fflate';
 
 const options = {
     entryPoints: ['examples/packing/index.ts'],
@@ -34,6 +36,12 @@ if (process.argv.includes('--serve')) {
         minify: true,
         outfile: 'dist/listings/listings.js',
     });
+
+    const archive = zipSync({
+        'manifest.json': await readFile('examples/listings/manifest.json'),
+        'listings.js': await readFile('dist/listings/listings.js'),
+    });
+    await writeFile('dist/listings/extension.zip', archive);
 } else {
     await build({ ...options, minify: true });
 }

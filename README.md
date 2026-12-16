@@ -29,7 +29,11 @@ The signature uses `v1=` followed by the lowercase hex HMAC-SHA256 of the exact 
 
 ### Build for an approved partner origin
 
-With an HTTPS partner service in place, supply the exact approved origin to the build. For example, run `npm run build:listings -- https://api.partner.example` and submit `dist/listings/listings.js` for review. The build embeds only the public origin. The signing key belongs on the partner server.
+With an HTTPS partner service in place, supply the exact approved origin to the build. For example, run `npm run build:listings -- https://api.partner.example` and submit `dist/listings/extension.zip` for review. The build embeds only the public origin. The signing key belongs on the partner server.
+
+The ZIP contains [manifest.json](examples/listings/manifest.json) and one self-contained classic worker. The dashboard and listing details page share `listings.js`. Each page starts its own worker when it opens. To use a different worker on another page, add a target and entry to the manifest and include the referenced file at the root of the ZIP. The available targets are `listing.details`, `order.details` and `dashboard`. Each target can appear once.
+
+Use a numeric version such as `1.0.0` and protocol version 1. Keep the archive and each worker within 1 MiB. Conveyr computes the archive and worker hashes and approves all placements as one release. Include every placement you want to keep. Destinations, signing keys and permission grants are managed separately in Conveyr.
 
 The partner service must authorize each signed POST for the verified user and account, enforce record ownership on updates, and allow the worker's cross-origin requests with the `Content-Type` and `Conveyr-Signature` headers.
 

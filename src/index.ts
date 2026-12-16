@@ -20,6 +20,7 @@ export interface Order {
 }
 
 type HostMessage =
+    | { type: 'start' }
     | { type: 'context', order: Order }
     | { type: 'listing', listing: Listing }
     | { type: 'input', id: string, value: string }
@@ -52,6 +53,11 @@ function mutations(previous: readonly Component[], next: readonly Component[]): 
     }
 
     return records;
+}
+
+// A signed-in partner app can work with its own data without receiving any host record.
+export function definePartnerExtension(setup: () => Render): void {
+    defineExtension(message => message.type === 'start' ? setup() : undefined);
 }
 
 export function defineOrderExtension(setup: (order: Readonly<Order>) => Render): void {
@@ -92,7 +98,7 @@ function defineExtension(setup: (message: HostMessage) => Render | undefined): v
     }
 
     self.addEventListener('message', ({ data }: MessageEvent<HostMessage>) => {
-        if (data.type === 'context' || data.type === 'listing') {
+        if (data.type === 'start' || data.type === 'context' || data.type === 'listing') {
             render = setup(data);
             refresh();
 

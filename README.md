@@ -1,6 +1,6 @@
 # Conveyr UI extensions
 
-This repository contains a worker SDK, a packing-note example and a local signed listing editor. The examples use synthetic data. It needs no backend credentials or Conveyr UI checkout to build.
+This repository contains a worker SDK, a packing-note example and a signed packing preference editor. The examples use synthetic data. It needs no backend credentials or Conveyr UI checkout to build.
 
 ## Run the example
 
@@ -15,15 +15,26 @@ The development server binds to `127.0.0.1:4387` and serves the self-contained w
 
 Try changing the order, editing a packing note during a save and clicking **Test blocked markup**. The five rejected changes come from `examples/packing/probe.ts`, which deliberately bypasses the SDK to exercise the host's validation.
 
-## Signed listing demo
+## Signed packing preferences
 
-In the UI development server, select **Open signed listing demo**, then **Load listing**. Change the title, select **Update listing** and load it again. The example uses `defineListingExtension` in `examples/listing/index.ts`. The partner stores the title in memory until you restart the server.
+In the UI development server, select **Open signed preferences demo**, then **Load preference**. Enter new packing instructions, select **Save preference** and load the preference again. The partner stores this account setting in memory until you restart the server.
+
+The worker at `/preferences.js` uses `definePartnerExtension` in `examples/preferences/index.ts`. The host starts it with `{ type: 'start' }` and sends no listing or order data. Only `partner.sign` is needed. The service identifies the account from the verified envelope, and the payload names the setting.
 
 `npm run dev` starts three loopback services. Port 4387 serves the worker bundles, 4388 simulates the Conveyr signing endpoint for a fixed demo user and grant, and 4389 simulates the partner. The two API fixtures share a disposable server-side key. Never expose these fixtures outside local development. They have no real authentication or account store.
 
-The host grants the listing worker two exact partner URLs. On a button click the extension calls `fetchConveyrSignature({ method: 'POST', url, payload })`. The host checks the manifest, grants, destination and active click before invoking its signer. It sends back a serialized `body` and a `signature`. Forward the body unchanged with the `Conveyr-Signature` header using `credentials: 'omit'` and `redirect: 'error'`. The worker cannot reach the signer directly.
+The host allows the preferences worker to contact the local partner origin. On a button click the extension calls `fetchConveyrSignature({ method: 'POST', url, payload })`. The host checks the manifest, grants, destination and active click before invoking its signer. It sends back a serialized `body` and a `signature`. Forward the body unchanged with the `Conveyr-Signature` header using `credentials: 'omit'` and `redirect: 'error'`. The worker cannot reach the signer directly.
 
-The provisional protocol uses `v1=` followed by the lowercase hex HMAC-SHA256 of the exact UTF-8 request body. The partner fixture verifies the signature, identity, grant, method, URL, payload, 60-second lifetime and single-use nonce. It treats the opaque browser origin as untrusted. Production integrations need real installation and user authorization, linked partner accounts, protected signing keys and shared replay protection. The local listing demo is excluded from the release asset.
+The signature uses `v1=` followed by the lowercase hex HMAC-SHA256 of the exact UTF-8 request body. The partner fixture verifies the signature, identity, grant, method, URL, payload, 60-second lifetime and single-use nonce. It treats the opaque browser origin as untrusted. Production integrations need real installation and user authorization, linked partner accounts, protected signing keys and shared replay protection. The preferences demo is separate from the packing-note release asset.
+
+### Build for an approved partner origin
+
+With an HTTPS partner service in place, supply the exact approved origin to the build. For example, run `npm run build:preferences -- https://api.partner.example` and submit `dist/preferences/preferences.js` for review. The build embeds only the public origin. The signing key belongs on the partner server.
+
+The service must support two signed POST requests. Both return JSON containing an `instructions` string of 1–100 characters. The partner must authorize each operation for the verified user and account and allow the worker's cross-origin requests with the `Content-Type` and `Conveyr-Signature` headers.
+
+- `/v1/preferences/read` receives a payload of `{"key":"packing"}`.
+- `/v1/preferences/update` receives a payload such as `{"key":"packing","instructions":"Wrap in tissue"}`.
 
 ## Write an extension
 

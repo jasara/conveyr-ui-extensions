@@ -13,6 +13,7 @@
     "scripts": {
         "dev": "node scripts/packing.mjs --serve",
         "check-types": "tsc --noEmit",
+        "build:preferences": "npm run check-types && node scripts/packing.mjs --preferences",
         "build": "npm run check-types && tsc -p tsconfig.sdk.json && node scripts/packing.mjs",
         "test": "npm run build && node --test tests/*.test.mjs"
     },

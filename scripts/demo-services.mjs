@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 // Local fixtures share a disposable key. Neither service is part of the published worker.
 const key = randomBytes(32);
 const identity = {
-    app_id: 'demo.listings',
+    app_id: 'demo.preferences',
     grant_id: 'demo-grant',
     account_type: 'merchant',
     account_id: 'demo-merchant',
@@ -12,18 +12,19 @@ const identity = {
 };
 const signingPath = '/api/platform-oauth/connections/demo-grant/ui-extension-signatures';
 const partner = 'http://127.0.0.1:4389';
-const read = partner + '/v1/listings/read';
-const update = partner + '/v1/listings/update';
-const listings = new Map([['listing-1', 'Cotton tote bag']]);
+const read = partner + '/v1/preferences/read';
+const update = partner + '/v1/preferences/update';
+// The local service has one authenticated demo account.
+let instructions = 'Use paper padding';
 const used = new Map();
 
 function valid({ method, url, payload }) {
-    if (method !== 'POST' || !payload || !listings.has(payload.id)) return false;
+    if (method !== 'POST' || !payload || payload.key !== 'packing') return false;
 
     if (url === read) return Object.keys(payload).length === 1;
 
-    return url === update && Object.keys(payload).length === 2 && typeof payload.title === 'string'
-        && payload.title.trim().length > 0 && payload.title.length <= 100;
+    return url === update && Object.keys(payload).length === 2 && typeof payload.instructions === 'string'
+        && payload.instructions.trim().length > 0 && payload.instructions.length <= 100;
 }
 
 function digest(body) {
@@ -102,9 +103,9 @@ function listen(port, service) {
         const payload = verify({ body, signature: request.headers['conveyr-signature'], url }, now);
         if (!payload) return respond(response, 403);
 
-        if (url === update) listings.set(payload.id, payload.title.trim());
+        if (url === update) instructions = payload.instructions.trim();
 
-        return respond(response, 200, { title: listings.get(payload.id) });
+        return respond(response, 200, { instructions });
     }).listen(port, '127.0.0.1');
 }
 

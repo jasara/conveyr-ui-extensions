@@ -1,9 +1,11 @@
-import { defineListingExtension, fetchConveyrSignature, SignatureError } from '@jasara/conveyr-ui-extensions';
+import { definePartnerExtension, fetchConveyrSignature, SignatureError } from '@jasara/conveyr-ui-extensions';
 
-defineListingExtension((listing) => {
-    let title = '';
+declare const partnerOrigin: string;
+
+definePartnerExtension(() => {
+    let instructions = '';
     let draft = '';
-    let feedback = 'Load the title from the partner service.';
+    let feedback = 'Load your default packing instructions from the partner.';
     let busy = false;
 
     async function submit(action: 'read' | 'update'): Promise<void> {
@@ -11,8 +13,8 @@ defineListingExtension((listing) => {
         busy = true;
 
         try {
-            const url = `http://127.0.0.1:4389/v1/listings/${action}`;
-            const payload = action === 'read' ? { id: listing.id } : { id: listing.id, title: draft.trim() };
+            const url = `${partnerOrigin}/v1/preferences/${action}`;
+            const payload = action === 'read' ? { key: 'packing' } : { key: 'packing', instructions: draft.trim() };
             const { body, signature } = await fetchConveyrSignature({ method: 'POST', url, payload });
 
             const response = await fetch(url, {
@@ -30,13 +32,14 @@ defineListingExtension((listing) => {
             }
 
             const result: unknown = await response.json();
-            if (!result || typeof result !== 'object' || !('title' in result) || typeof result.title !== 'string') {
-                feedback = 'The partner returned an invalid listing.';
+            if (!result || typeof result !== 'object' || !('instructions' in result) || typeof result.instructions !== 'string'
+                || !result.instructions.trim() || result.instructions.length > 100) {
+                feedback = 'The partner returned invalid packing instructions.';
                 return;
             }
 
-            title = result.title;
-            feedback = action === 'update' ? 'Saved at the partner' : 'Current partner title';
+            instructions = result.instructions;
+            feedback = action === 'update' ? 'Saved at the partner' : 'Current instructions';
         } catch (error) {
             if (!(error instanceof SignatureError || error instanceof TypeError || error instanceof SyntaxError
                 || (error instanceof DOMException && error.name === 'TimeoutError'))) throw error;
@@ -50,23 +53,23 @@ defineListingExtension((listing) => {
     return () => [
         {
             id: 'details', element: 'Alert',
-            properties: { title: listing.sku, description: title ? `${feedback} · ${title}` : feedback, tone: 'info' },
+            properties: { title: 'Packing preferences', description: instructions ? `${feedback} · ${instructions}` : feedback, tone: 'info' },
         },
         {
             id: 'read', element: 'PrimaryButton',
-            properties: { text: 'Load listing', disabled: busy },
+            properties: { text: 'Load preference', disabled: busy },
             onClick: () => submit('read'),
         },
         {
-            id: 'title', element: 'Input',
-            properties: { label: 'New listing title', hint: 'Up to 100 characters' },
+            id: 'instructions', element: 'Input',
+            properties: { label: 'New packing instructions', hint: 'Up to 100 characters' },
             onInput(value) {
                 draft = value;
             },
         },
         {
             id: 'save', element: 'PrimaryButton',
-            properties: { text: 'Update listing', disabled: busy || !title || !draft.trim() || draft.length > 100 || draft.trim() === title },
+            properties: { text: 'Save preference', disabled: busy || !instructions || !draft.trim() || draft.length > 100 || draft.trim() === instructions },
             onClick: () => submit('update'),
         },
     ];

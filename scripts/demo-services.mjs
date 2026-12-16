@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 // Local fixtures share a disposable key. Neither service is part of the published worker.
 const key = randomBytes(32);
 const identity = {
-    app_id: 'demo.preferences',
+    app_id: 'demo.listings',
     grant_id: 'demo-grant',
     account_type: 'merchant',
     account_id: 'demo-merchant',
@@ -12,19 +12,23 @@ const identity = {
 };
 const signingPath = '/api/platform-oauth/connections/demo-grant/ui-extension-signatures';
 const partner = 'http://127.0.0.1:4389';
-const read = partner + '/v1/preferences/read';
-const update = partner + '/v1/preferences/update';
-// The local service has one authenticated demo account.
-let instructions = 'Use paper padding';
+const list = partner + '/v1/listings/list';
+const update = partner + '/v1/listings/update';
 const used = new Map();
 
+// This catalogue belongs to the single demo account identified by the signed envelope.
+const listings = new Map([
+    ['partner-101', { id: 'partner-101', sku: 'BAG-01', title: 'Canvas tote' }],
+    ['partner-205', { id: 'partner-205', sku: 'MUG-02', title: 'Stoneware mug' }],
+    ['partner-309', { id: 'partner-309', sku: 'PAD-03', title: 'Grid notebook' }],
+]);
+
 function valid({ method, url, payload }) {
-    if (method !== 'POST' || !payload || payload.key !== 'packing') return false;
+    if (method !== 'POST' || !payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+    if (url === list) return Object.keys(payload).length === 1 && payload.limit === 20;
 
-    if (url === read) return Object.keys(payload).length === 1;
-
-    return url === update && Object.keys(payload).length === 2 && typeof payload.instructions === 'string'
-        && payload.instructions.trim().length > 0 && payload.instructions.length <= 100;
+    return url === update && Object.keys(payload).length === 2 && typeof payload.id === 'string'
+        && typeof payload.title === 'string' && payload.title.trim().length > 0 && payload.title.length <= 100;
 }
 
 function digest(body) {
@@ -45,6 +49,8 @@ export function verify({ body, signature, url }, now) {
     const envelope = JSON.parse(body);
     if (envelope.version !== 1 || envelope.url !== url || !valid(envelope)) return;
     if (Object.entries(identity).some(([field, value]) => envelope[field] !== value)) return;
+    // A valid signature does not authorize edits to records outside this account.
+    if (url === update && !listings.has(envelope.payload.id)) return;
     if (envelope.issued_at > now || now - envelope.issued_at >= 60) return;
 
     for (const [nonce, expires] of used) {
@@ -103,9 +109,12 @@ function listen(port, service) {
         const payload = verify({ body, signature: request.headers['conveyr-signature'], url }, now);
         if (!payload) return respond(response, 403);
 
-        if (url === update) instructions = payload.instructions.trim();
+        if (url === list) return respond(response, 200, { listings: [...listings.values()].slice(0, payload.limit) });
 
-        return respond(response, 200, { instructions });
+        const listing = listings.get(payload.id);
+        listing.title = payload.title.trim();
+
+        return respond(response, 200, { listing });
     }).listen(port, '127.0.0.1');
 }
 

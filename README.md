@@ -1,6 +1,6 @@
 # Conveyr UI extensions
 
-This repository contains a worker SDK, a packing-note example and a signed packing preference editor. The examples use synthetic data. It needs no backend credentials or Conveyr UI checkout to build.
+This repository contains a worker SDK, a packing-note example and a signed partner listing editor. The examples use synthetic data. It needs no backend credentials or Conveyr UI checkout to build.
 
 ## Run the example
 
@@ -15,33 +15,35 @@ The development server binds to `127.0.0.1:4387` and serves the self-contained w
 
 Try changing the order, editing a packing note during a save and clicking **Test blocked markup**. The five rejected changes come from `examples/packing/probe.ts`, which deliberately bypasses the SDK to exercise the host's validation.
 
-## Signed packing preferences
+## Signed partner listings
 
-In the UI development server, select **Open signed preferences demo**, then **Load preference**. Enter new packing instructions, select **Save preference** and load the preference again. The partner stores this account setting in memory until you restart the server.
+In the Conveyr UI development server, select **Open partner listings demo**, then **Load listings**. Pick a partner listing, edit its title and select **Save title**. Reload the page and load the catalogue again to see the change. The partner service stores its own sample catalogue in memory until restarted.
 
-The worker at `/preferences.js` uses `definePartnerExtension` in `examples/preferences/index.ts`. The host starts it with `{ type: 'start' }` and sends no listing or order data. Only `partner.sign` is needed. The service identifies the account from the verified envelope, and the payload names the setting.
+The worker at `/listings.js` uses `definePartnerExtension` in `examples/listings/index.ts`. Conveyr sends only `{ type: 'start' }` at startup. The installation needs `partner.sign`. The partner identifies the account from the signed envelope and supplies the listing IDs, SKUs and titles. Conveyr shares no listing or order details.
 
 `npm run dev` starts three loopback services. Port 4387 serves the worker bundles, 4388 simulates the Conveyr signing endpoint for a fixed demo user and grant, and 4389 simulates the partner. The two API fixtures share a disposable server-side key. Never expose these fixtures outside local development. They have no real authentication or account store.
 
-The host allows the preferences worker to contact the local partner origin. On a button click the extension calls `fetchConveyrSignature({ method: 'POST', url, payload })`. The host checks the manifest, grants, destination and active click before invoking its signer. It sends back a serialized `body` and a `signature`. Forward the body unchanged with the `Conveyr-Signature` header using `credentials: 'omit'` and `redirect: 'error'`. The worker cannot reach the signer directly.
+The host allows the listings worker to contact the local partner origin. On a button click the extension calls `fetchConveyrSignature({ method: 'POST', url, payload })`. The host checks the manifest, grants, destination and active click before invoking its signer. It sends back a serialized `body` and a `signature`. Forward the body unchanged with the `Conveyr-Signature` header using `credentials: 'omit'` and `redirect: 'error'`. The worker cannot reach the signer directly.
 
-The signature uses `v1=` followed by the lowercase hex HMAC-SHA256 of the exact UTF-8 request body. The partner fixture verifies the signature, identity, grant, method, URL, payload, 60-second lifetime and single-use nonce. It treats the opaque browser origin as untrusted. Production integrations need real installation and user authorization, linked partner accounts, protected signing keys and shared replay protection. The preferences demo is separate from the packing-note release asset.
+The signature uses `v1=` followed by the lowercase hex HMAC-SHA256 of the exact UTF-8 request body. The partner fixture verifies the signature, identity, grant, method, URL, payload, 60-second lifetime and single-use nonce. It treats the opaque browser origin as untrusted. Production integrations need real installation and user authorization, linked partner accounts, protected signing keys and shared replay protection. The listings demo is separate from the packing-note release asset.
 
 ### Build for an approved partner origin
 
-With an HTTPS partner service in place, supply the exact approved origin to the build. For example, run `npm run build:preferences -- https://api.partner.example` and submit `dist/preferences/preferences.js` for review. The build embeds only the public origin. The signing key belongs on the partner server.
+With an HTTPS partner service in place, supply the exact approved origin to the build. For example, run `npm run build:listings -- https://api.partner.example` and submit `dist/listings/listings.js` for review. The build embeds only the public origin. The signing key belongs on the partner server.
 
-The service must support two signed POST requests. Both return JSON containing an `instructions` string of 1–100 characters. The partner must authorize each operation for the verified user and account and allow the worker's cross-origin requests with the `Content-Type` and `Conveyr-Signature` headers.
+The partner service must authorize each signed POST for the verified user and account, enforce record ownership on updates, and allow the worker's cross-origin requests with the `Content-Type` and `Conveyr-Signature` headers.
 
-- `/v1/preferences/read` receives a payload of `{"key":"packing"}`.
-- `/v1/preferences/update` receives a payload such as `{"key":"packing","instructions":"Wrap in tissue"}`.
+- `/v1/listings/list` receives `{"limit":20}` in the signed payload and returns up to 20 records such as `{"listings":[{"id":"partner-205","sku":"MUG-02","title":"Stoneware mug"}]}`.
+- `/v1/listings/update` receives `{"id":"partner-205","title":"Blue mug"}` and returns the saved record as `{"listing":{"id":"partner-205","sku":"MUG-02","title":"Blue mug"}}`.
+
+Use unique nonempty string IDs up to 128 characters, SKUs up to 100 characters and titles of 1–100 characters.
 
 ## Write an extension
 
 Start with `examples/packing/index.ts`. Import `defineOrderExtension` from `@jasara/conveyr-ui-extensions` and pass a setup function. Each order gets its own closure. Return a function that creates a fresh array of component descriptions from the current state.
 
 - Keep the IDs, component types and order stable. The host currently supports a flat list of up to 32 components.
-- Use `Alert` for plain text, `Input` for text edits and `PrimaryButton` for actions. The TypeScript definitions in `src/index.ts` describe each allowed property and handler.
+- Use `Alert` for plain text, `Input` for text edits, `NativeSelect` for up to 20 plain-text options and `PrimaryButton` for actions. The TypeScript definitions in `src/index.ts` describe each allowed property and handler.
 - Update state synchronously in `onInput`. Return a promise from `onClick` to keep the host button busy while work is in progress. Save the submitted value before awaiting so newer edits survive.
 - The SDK sends only changed properties through Remote DOM after the first render. Handlers stay inside the worker. The host independently validates every mutation.
 

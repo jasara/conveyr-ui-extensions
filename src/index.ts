@@ -28,7 +28,20 @@ type HostMessage =
 
 export type Component =
     | { id: string, element: 'Alert', properties: { title: string, description: string, tone: 'info' | 'success' } }
-    | { id: string, element: 'Input', properties: { label: string, hint: string }, onInput: (value: string) => void }
+    | {
+        id: string
+        element: 'Input'
+        properties: { label: string, hint: string } & (
+            { modelValue?: never, disabled?: never } | { modelValue: string, disabled: boolean }
+        )
+        onInput: (value: string) => void
+    }
+    | {
+        id: string
+        element: 'NativeSelect'
+        properties: { label: string, modelValue: string, options: { value: string, label: string }[], disabled: boolean }
+        onInput: (value: string) => void
+    }
     | { id: string, element: 'PrimaryButton', properties: { text: string, disabled: boolean }, onClick: () => void | Promise<void> };
 
 type Render = () => readonly Component[];
@@ -86,7 +99,12 @@ function defineExtension(setup: (message: HostMessage) => Render | undefined): v
         const activeRender = render;
 
         try {
-            await handler();
+            const pending = handler();
+            if (pending) {
+                // Publish disabled controls before waiting for a remote operation.
+                refresh();
+                await pending;
+            }
 
             // A new order gets its own state even if the old handler is still pending.
             if (render === activeRender) refresh();
@@ -109,7 +127,7 @@ function defineExtension(setup: (message: HostMessage) => Render | undefined): v
 
         const component = components.find(item => item.id === data.id);
 
-        if (data.type === 'input' && component?.element === 'Input') {
+        if (data.type === 'input' && (component?.element === 'Input' || component?.element === 'NativeSelect')) {
             component.onInput(data.value);
             refresh();
         }

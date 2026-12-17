@@ -25,7 +25,7 @@ The worker at `/listings.js` uses `definePartnerExtension` in `examples/listings
 
 The host allows the listings worker to contact the local partner origin. On a button click the extension calls `fetchConveyrSignature({ method: 'POST', url, payload })`. The host checks the manifest, grants, destination and active click before invoking its signer. The host adds the active release ID to the signing request. It sends back a serialized `body` and a `signature`. Forward the body unchanged with the `Conveyr-Signature` header using `credentials: 'omit'` and `redirect: 'error'`. The worker cannot reach the signer directly.
 
-The signature uses `v1=` followed by the lowercase hex HMAC-SHA256 of the exact UTF-8 request body. The partner fixture verifies the signature, identity, grant, method, URL, payload, 60-second lifetime and single-use nonce. It treats the opaque browser origin as untrusted. Production integrations need real installation and user authorization, linked partner accounts, protected signing keys and shared replay protection. The listings demo is separate from the packing-note release asset.
+The signature uses `v1=` followed by the lowercase hex HMAC-SHA256 of the exact UTF-8 request body. The partner fixture verifies the signature, identity, grant, method, URL, payload, 60-second lifetime and single-use nonce. It treats the opaque browser origin as untrusted. Production integrations need real installation and user authorization, linked partner accounts, protected signing keys and shared replay protection. The packing-note example uses the sample order context supplied by the local admin demo. Installed workers receive a start message without an order.
 
 ### Build for an approved partner origin
 
@@ -59,10 +59,11 @@ The SDK runs in a worker with an opaque origin and restrictive CSP. Bundle all i
 
 `npm run build` produces the SDK module and declarations in `dist/sdk/` and a standalone classic worker in `dist/packing/packing.js`. The package is private. Use `npm pack` after building to test the SDK in another project.
 
-## Release and deployment
+## Test an installation on staging or production
 
-Push a version tag such as `v0.1.0` to run the release workflow. It builds and tests the worker, then publishes that exact `packing.js` as a GitHub release asset. Use a new tag for each release.
+Conveyr builds ship without example workers. The admin demo page is available only on the local development server.
 
-The Conveyr UI build fetches a pinned release with its GitHub App token and checks the SHA-256 digest before packaging the worker as `dist/ui-extensions/packing.txt`. Update the version and digest in the frontend's `bin/fetch-packing-extension.sh` to adopt a release. The browser fetches plain text from the UI origin without GitHub credentials. The host passes that text to the sandbox for worker creation.
-
-To test changes before publishing a release, run `npm run dev` here and refresh the UI extension demo in the local Conveyr dev server. Staging and production builds always use the pinned packing worker.
+1. [Build the listings ZIP](#build-for-an-approved-partner-origin) for an HTTPS partner service you control. Keep the loopback services local.
+2. In the partner app, submit `dist/listings/extension.zip` and its HTTPS origin for review. Configure the app's signing key on the partner server.
+3. Have a separate reviewer check the bundle, placements and origin, then approve the release.
+4. Connect the app to the intended test merchant and open its dashboard or listing details. Verify that an edit persists at the partner after a reload.

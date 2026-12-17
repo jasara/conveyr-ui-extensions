@@ -12,14 +12,15 @@ await build({
     bundle: true,
     format: 'iife',
     target: 'es2022',
-    entryPoints: ['examples/listings/index.ts'],
+    entryPoints: { listing: 'examples/listings/index.ts', settings: 'examples/settings/index.ts' },
     define: { partnerOrigin: JSON.stringify(origin) },
     minify: true,
-    outfile: `${output}/listings.js`,
+    outdir: output,
 });
 
 const archive = zipSync({
     'manifest.json': await readFile('examples/listings/manifest.json'),
-    'listings.js': await readFile(`${output}/listings.js`),
+    'listing.js': await readFile(`${output}/listing.js`),
+    'settings.js': await readFile(`${output}/settings.js`),
 });
 await writeFile(`${output}/extension.zip`, archive);

@@ -1,8 +1,9 @@
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 
 // Local fixtures share a disposable key. Neither service is part of the published worker.
-const key = randomBytes(32);
+const key = randomBytes(32).toString('hex');
+const releaseId = '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
 const identity = {
     app_id: 'demo.listings',
     grant_id: 'demo-grant',
@@ -35,10 +36,13 @@ function digest(body) {
     return createHmac('sha256', key).update(body).digest();
 }
 
-export function sign({ method, url, payload }, now) {
+export function sign(request, now) {
+    if (request.release_id !== releaseId || Object.keys(request).length !== 4) return;
+
+    const { method, url, payload } = request;
     if (!valid({ method, url, payload })) return;
 
-    const body = JSON.stringify({ version: 1, ...identity, method, url, issued_at: now, nonce: randomUUID(), payload });
+    const body = JSON.stringify({ version: 1, ...identity, method, url, issued_at: now, nonce: randomBytes(16).toString('hex'), payload });
     return { body, signature: 'v1=' + digest(body).toString('hex') };
 }
 

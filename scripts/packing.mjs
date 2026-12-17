@@ -25,6 +25,7 @@ if (process.argv.includes('--serve')) {
     process.stdout.write('Packing extension available at http://127.0.0.1:4387/packing.js\n');
 } else if (process.argv[2] === '--listings') {
     const origin = process.argv[3];
+    const output = process.argv[4] ?? 'dist/listings';
     if (!origin || !URL.canParse(origin) || new URL(origin).protocol !== 'https:' || new URL(origin).origin !== origin) {
         throw new Error('Supply the approved HTTPS origin without a path or trailing slash.');
     }
@@ -34,14 +35,14 @@ if (process.argv.includes('--serve')) {
         entryPoints: ['examples/listings/index.ts'],
         define: { partnerOrigin: JSON.stringify(origin) },
         minify: true,
-        outfile: 'dist/listings/listings.js',
+        outfile: `${output}/listings.js`,
     });
 
     const archive = zipSync({
         'manifest.json': await readFile('examples/listings/manifest.json'),
-        'listings.js': await readFile('dist/listings/listings.js'),
+        'listings.js': await readFile(`${output}/listings.js`),
     });
-    await writeFile('dist/listings/extension.zip', archive);
+    await writeFile(`${output}/extension.zip`, archive);
 } else {
     await build({ ...options, minify: true });
 }

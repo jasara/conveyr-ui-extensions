@@ -65,4 +65,4 @@ Push a version tag such as `v0.1.0` to run the release workflow. It builds and t
 
 The Conveyr UI build fetches a pinned release with its GitHub App token and checks the SHA-256 digest before packaging the worker as `dist/ui-extensions/packing.txt`. Update the version and digest in the frontend's `bin/fetch-packing-extension.sh` to adopt a release. The browser fetches plain text from the UI origin without GitHub credentials. The host passes that text to the sandbox for worker creation.
 
-To test a different bundle, set `VITE_UI_EXTENSION_URL` when starting or building the UI. An external origin must be allowed by the host's `connect-src` and must allow cross-origin reads. The host rejects redirects and HTML fallbacks.
+To test changes before publishing a release, run `npm run dev` here and refresh the UI extension demo in the local Conveyr dev server. Staging and production builds always use the pinned packing worker.

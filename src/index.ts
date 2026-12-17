@@ -8,21 +8,8 @@ import {
 
 export { fetchConveyrSignature, SignatureError, type PartnerRequest, type SignedRequest } from './signature.js';
 
-export interface Listing {
-    id: string
-    sku: string
-}
-
-export interface Order {
-    number: string
-    destination: string
-    items: number
-}
-
 type HostMessage =
     | { type: 'start' }
-    | { type: 'context', order: Order }
-    | { type: 'listing', listing: Listing }
     | { type: 'input', id: string, value: string }
     | { type: 'click', id: string, request: number };
 
@@ -70,18 +57,6 @@ function mutations(previous: readonly Component[], next: readonly Component[]): 
 
 // A signed-in partner app can work with its own data without receiving any host record.
 export function definePartnerExtension(setup: () => Render): void {
-    defineExtension(message => message.type === 'start' ? setup() : undefined);
-}
-
-export function defineOrderExtension(setup: (order: Readonly<Order>) => Render): void {
-    defineExtension(message => message.type === 'context' ? setup(message.order) : undefined);
-}
-
-export function defineListingExtension(setup: (listing: Readonly<Listing>) => Render): void {
-    defineExtension(message => message.type === 'listing' ? setup(message.listing) : undefined);
-}
-
-function defineExtension(setup: (message: HostMessage) => Render | undefined): void {
     let render: Render | undefined;
     let components: readonly Component[] = [];
 
@@ -96,8 +71,6 @@ function defineExtension(setup: (message: HostMessage) => Render | undefined): v
     }
 
     async function click(handler: () => void | Promise<void>, request: number): Promise<void> {
-        const activeRender = render;
-
         try {
             const pending = handler();
             if (pending) {
@@ -106,8 +79,7 @@ function defineExtension(setup: (message: HostMessage) => Render | undefined): v
                 await pending;
             }
 
-            // A new order gets its own state even if the old handler is still pending.
-            if (render === activeRender) refresh();
+            refresh();
             self.postMessage({ type: 'complete', request });
         } catch (error) {
             self.postMessage({ type: 'error' });
@@ -116,8 +88,8 @@ function defineExtension(setup: (message: HostMessage) => Render | undefined): v
     }
 
     self.addEventListener('message', ({ data }: MessageEvent<HostMessage>) => {
-        if (data.type === 'start' || data.type === 'context' || data.type === 'listing') {
-            render = setup(data);
+        if (data.type === 'start' && !render) {
+            render = setup();
             refresh();
 
             return;

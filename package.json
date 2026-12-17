@@ -11,10 +11,9 @@
     },
     "files": ["dist/sdk"],
     "scripts": {
-        "dev": "node scripts/packing.mjs --serve",
         "check-types": "tsc --noEmit",
-        "build:listings": "npm run check-types && node scripts/packing.mjs --listings",
-        "build": "npm run check-types && tsc -p tsconfig.sdk.json && node scripts/packing.mjs",
+        "build:listings": "npm run check-types && node scripts/build-listings.mjs",
+        "build": "npm run check-types && tsc -p tsconfig.sdk.json",
         "test": "npm run build && node --test tests/*.test.mjs"
     },
     "dependencies": {

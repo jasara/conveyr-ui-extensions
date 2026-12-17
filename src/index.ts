@@ -8,26 +8,27 @@ import {
 
 export { fetchConveyrSignature, SignatureError, type PartnerRequest, type SignedRequest } from './signature.js';
 
-export interface Listing {
-    id: string
-    sku: string
-}
-
-export interface Order {
-    number: string
-    destination: string
-    items: number
-}
-
 type HostMessage =
-    | { type: 'context', order: Order }
-    | { type: 'listing', listing: Listing }
+    | { type: 'start' }
     | { type: 'input', id: string, value: string }
     | { type: 'click', id: string, request: number };
 
 export type Component =
     | { id: string, element: 'Alert', properties: { title: string, description: string, tone: 'info' | 'success' } }
-    | { id: string, element: 'Input', properties: { label: string, hint: string }, onInput: (value: string) => void }
+    | {
+        id: string
+        element: 'Input'
+        properties: { label: string, hint: string } & (
+            { modelValue?: never, disabled?: never } | { modelValue: string, disabled: boolean }
+        )
+        onInput: (value: string) => void
+    }
+    | {
+        id: string
+        element: 'NativeSelect'
+        properties: { label: string, modelValue: string, options: { value: string, label: string }[], disabled: boolean }
+        onInput: (value: string) => void
+    }
     | { id: string, element: 'PrimaryButton', properties: { text: string, disabled: boolean }, onClick: () => void | Promise<void> };
 
 type Render = () => readonly Component[];
@@ -54,15 +55,8 @@ function mutations(previous: readonly Component[], next: readonly Component[]): 
     return records;
 }
 
-export function defineOrderExtension(setup: (order: Readonly<Order>) => Render): void {
-    defineExtension(message => message.type === 'context' ? setup(message.order) : undefined);
-}
-
-export function defineListingExtension(setup: (listing: Readonly<Listing>) => Render): void {
-    defineExtension(message => message.type === 'listing' ? setup(message.listing) : undefined);
-}
-
-function defineExtension(setup: (message: HostMessage) => Render | undefined): void {
+// A signed-in partner app can work with its own data without receiving any host record.
+export function definePartnerExtension(setup: () => Render): void {
     let render: Render | undefined;
     let components: readonly Component[] = [];
 
@@ -77,13 +71,15 @@ function defineExtension(setup: (message: HostMessage) => Render | undefined): v
     }
 
     async function click(handler: () => void | Promise<void>, request: number): Promise<void> {
-        const activeRender = render;
-
         try {
-            await handler();
+            const pending = handler();
+            if (pending) {
+                // Publish disabled controls before waiting for a remote operation.
+                refresh();
+                await pending;
+            }
 
-            // A new order gets its own state even if the old handler is still pending.
-            if (render === activeRender) refresh();
+            refresh();
             self.postMessage({ type: 'complete', request });
         } catch (error) {
             self.postMessage({ type: 'error' });
@@ -92,8 +88,8 @@ function defineExtension(setup: (message: HostMessage) => Render | undefined): v
     }
 
     self.addEventListener('message', ({ data }: MessageEvent<HostMessage>) => {
-        if (data.type === 'context' || data.type === 'listing') {
-            render = setup(data);
+        if (data.type === 'start' && !render) {
+            render = setup();
             refresh();
 
             return;
@@ -103,7 +99,7 @@ function defineExtension(setup: (message: HostMessage) => Render | undefined): v
 
         const component = components.find(item => item.id === data.id);
 
-        if (data.type === 'input' && component?.element === 'Input') {
+        if (data.type === 'input' && (component?.element === 'Input' || component?.element === 'NativeSelect')) {
             component.onInput(data.value);
             refresh();
         }

@@ -14,7 +14,8 @@
         "check-types": "tsc --noEmit",
         "build:listings": "npm run check-types && node scripts/build-listings.mjs",
         "build": "npm run check-types && tsc -p tsconfig.sdk.json",
-        "test": "npm run build && node --test tests/*.test.mjs"
+        "test": "npm run build && node --test tests/*.test.mjs",
+        "sync:schema": "node scripts/sync-schema.mjs"
     },
     "dependencies": {
         "@remote-dom/core": "^1.12.1"

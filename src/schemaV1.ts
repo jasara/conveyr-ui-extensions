@@ -37,7 +37,8 @@ function choices<const T extends string | number>(...allowed: T[]): Validator<T>
 
 function list<T>(item: Validator<T>, key?: keyof T): Validator<T[]> {
     return (value, origins): value is T[] => {
-        if (!Array.isArray(value) || value.length > 20) return false;
+        // Structured cloning preserves extra keys that can shadow array methods in Vue.
+        if (!Array.isArray(value) || value.length > 20 || Object.keys(value).length !== value.length) return false;
 
         const seen = new Set<unknown>();
         for (const entry of value) {
@@ -75,7 +76,8 @@ const destination: Validator<string> = (value, origins): value is string => {
 
 const text = string(4096);
 const label = string(256, 1);
-const fieldValue = string(500);
+export const fieldValueLimit = 500;
+const fieldValue = string(fieldValueLimit);
 const tone = choices('neutral', 'brand', 'info', 'success', 'warning', 'critical');
 const solidTone = choices('neutral', 'info', 'success', 'warning', 'critical');
 const size = choices('sm', 'md', 'lg');

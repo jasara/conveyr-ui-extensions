@@ -8,8 +8,12 @@ import {
 
 export { fetchConveyrSignature, SignatureError, type PartnerRequest, type SignedRequest } from './signature.js';
 
+export interface ExtensionContext {
+    listing?: Readonly<{ title: string, sku: string, status: string }>
+}
+
 type HostMessage =
-    | { type: 'start' }
+    | ({ type: 'start' } & ExtensionContext)
     | { type: 'input', id: string, value: string }
     | { type: 'click', id: string, request: number };
 
@@ -55,8 +59,7 @@ function mutations(previous: readonly Component[], next: readonly Component[]): 
     return records;
 }
 
-// A signed-in partner app can work with its own data without receiving any host record.
-export function definePartnerExtension(setup: () => Render): void {
+export function definePartnerExtension(setup: (context: ExtensionContext) => Render): void {
     let render: Render | undefined;
     let components: readonly Component[] = [];
 
@@ -89,7 +92,7 @@ export function definePartnerExtension(setup: () => Render): void {
 
     self.addEventListener('message', ({ data }: MessageEvent<HostMessage>) => {
         if (data.type === 'start' && !render) {
-            render = setup();
+            render = setup({ listing: data.listing });
             refresh();
 
             return;

@@ -7,41 +7,28 @@ import { RemoteReceiver } from '@remote-dom/core/receivers';
 import { unzipSync } from 'fflate';
 
 const origin = 'https://partner.example';
+const signed = { body: '{ "signed": true }', signature: 'v1=' + 'a'.repeat(64) };
 
-async function buildRelease(context) {
+async function buildRelease(context, destination = origin) {
     const output = await mkdtemp('dist/test-listings-');
     context.after(() => rm(output, { recursive: true, force: true }));
-    execFileSync(process.execPath, ['scripts/build-listings.mjs', origin, output]);
+    execFileSync(process.execPath, ['scripts/build-listings.mjs', destination, output]);
 
     const files = unzipSync(await readFile(`${output}/extension.zip`));
-    assert.deepEqual(Buffer.from(files['listings.js']), await readFile(`${output}/listings.js`));
+    for (const name of ['listing.js', 'settings.js']) {
+        assert.deepEqual(Buffer.from(files[name]), await readFile(`${output}/${name}`));
+    }
 
     return files;
 }
 
-test('one release places the approved-origin worker on two pages', async (context) => {
-    const files = await buildRelease(context);
-    const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']));
-
-    assert.deepEqual(Object.keys(files).sort(), ['listings.js', 'manifest.json']);
-    assert.equal(manifest.protocol_version, 1);
-    assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-    assert.deepEqual(manifest.extensions, [
-        { target: 'listing.details', entry: 'listings.js' },
-        { target: 'dashboard', entry: 'listings.js' },
-    ]);
-    assert.ok(new TextDecoder().decode(files['listings.js']).includes(origin));
-});
-
-test('the packaged worker waits for signed partner requests and preserves declined edits', async (context) => {
-    const files = await buildRelease(context);
+function startWorker(bundle) {
     const receiver = new RemoteReceiver();
     const handlers = new Set();
     const messages = [];
     const requests = [];
-    const listing = { id: '123', sku: 'MUG', title: 'Blue mug' };
 
-    runInNewContext(new TextDecoder().decode(files['listings.js']), {
+    runInNewContext(new TextDecoder().decode(bundle), {
         self: {
             addEventListener: (_, handle) => handlers.add(handle),
             removeEventListener: (_, handle) => handlers.delete(handle),
@@ -53,41 +40,90 @@ test('the packaged worker waits for signed partner requests and preserves declin
         setTimeout, clearTimeout, AbortSignal, DOMException,
         async fetch(url, options) {
             requests.push({ url, ...options });
-            return Response.json({ listings: [listing] });
+            return new Response(null, { status: 204 });
         },
     });
     const send = data => Promise.all([...handlers].map(handle => handle({ data })));
     const props = id => receiver.get({ id }).properties;
 
-    await send({ type: 'start' });
-    const loading = send({ type: 'click', id: 'load', request: 10 });
+    return { send, props, messages, requests, receiver };
+}
 
-    assert.equal(props('load').disabled, true);
-    assert.deepEqual(messages, [
-        { type: 'sign', method: 'POST', url: origin + '/v1/listings/list', request: 1, payload: { limit: 20 } },
+test('the release separates the read-only listing from partner settings', async (context) => {
+    const files = await buildRelease(context);
+    const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']));
+
+    assert.deepEqual(Object.keys(files).sort(), ['listing.js', 'manifest.json', 'settings.js']);
+    assert.equal(manifest.protocol_version, 1);
+    assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
+    assert.deepEqual(manifest.extensions, [
+        { target: 'listing.details', entry: 'listing.js' },
+        { target: 'app.settings', entry: 'settings.js' },
     ]);
+
+    const { send, props, messages, requests, receiver } = startWorker(files['listing.js']);
+    await send({ type: 'start', listing: { sku: 'MUG', title: 'Blue mug', status: 'synced' } });
+
+    assert.equal(receiver.root.children.length, 1);
+    assert.equal(props('listing').title, 'Blue mug');
+    assert.match(props('listing').description, /MUG.*synced/);
+    assert.deepEqual(messages, []);
+    assert.deepEqual(requests, []);
+
+    const restricted = startWorker(files['listing.js']);
+    await restricted.send({ type: 'start' });
+    assert.match(restricted.props('listing').description, /listing access/);
+});
+
+test('the settings worker retains declined edits and forwards only the signed setting', async (context) => {
+    const files = await buildRelease(context);
+    const { send, props, messages, requests } = startWorker(files['settings.js']);
+    await send({ type: 'start' });
+    assert.equal(props('save').disabled, true);
+    await send({ type: 'input', id: 'instructions', value: 'a'.repeat(201) });
+    assert.equal(props('save').disabled, true);
+    await send({ type: 'input', id: 'instructions', value: 'Use paper' });
+
+    const saving = send({ type: 'click', id: 'save', request: 10 });
+
+    assert.equal(props('instructions').disabled, true);
+    assert.deepEqual(messages, [
+        { type: 'sign', method: 'POST', url: origin + '/v1/settings/update', request: 1, payload: { packingInstructions: 'Use paper' } },
+    ]);
+    await send({ type: 'signature', request: 1 });
+    await saving;
+
     assert.equal(requests.length, 0);
+    assert.equal(props('instructions').modelValue, 'Use paper');
+    assert.equal(props('save').disabled, false);
+    assert.deepEqual(messages.at(-1), { type: 'complete', request: 10 });
 
-    const signed = { body: '{ "signed": true }', signature: 'v1=' + 'a'.repeat(64) };
-    await send({ type: 'signature', request: 1, signed });
-    await loading;
+    const retry = send({ type: 'click', id: 'save', request: 11 });
+    await send({ type: 'signature', request: 2, signed });
+    await retry;
 
-    assert.equal(requests[0].url, origin + '/v1/listings/list');
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, origin + '/v1/settings/update');
     assert.equal(requests[0].body, signed.body);
     assert.equal(requests[0].headers['Conveyr-Signature'], signed.signature);
     assert.equal(requests[0].credentials, 'omit');
     assert.equal(requests[0].redirect, 'error');
-    assert.deepEqual(messages.at(-1), { type: 'complete', request: 10 });
-    assert.equal(props('title').modelValue, listing.title);
+    assert.equal(props('details').tone, 'success');
+    assert.deepEqual(messages.at(-1), { type: 'complete', request: 11 });
+});
 
-    await send({ type: 'input', id: 'title', value: 'Green mug' });
-    const saving = send({ type: 'click', id: 'save', request: 11 });
-    assert.deepEqual(messages.at(-1).payload, { id: listing.id, title: 'Green mug' });
-    await send({ type: 'signature', request: 2 });
+test('the seed simulates a save after signing and never contacts a partner', async (context) => {
+    const files = await buildRelease(context, 'https://api.partner.example');
+    const { send, props, messages, requests } = startWorker(files['settings.js']);
+    await send({ type: 'start' });
+    await send({ type: 'input', id: 'instructions', value: 'Use paper' });
+
+    const saving = send({ type: 'click', id: 'save', request: 1 });
+    assert.equal(messages[0].url, 'https://api.partner.example/v1/settings/update');
+    await send({ type: 'signature', request: 1, signed });
     await saving;
 
-    assert.equal(requests.length, 1);
-    assert.equal(props('title').modelValue, 'Green mug');
-    assert.equal(props('save').disabled, false);
-    assert.deepEqual(messages.at(-1), { type: 'complete', request: 11 });
+    assert.equal(props('save').text, 'Simulate save');
+    assert.match(props('details').description, /No changes were saved/);
+    assert.deepEqual(requests, []);
 });

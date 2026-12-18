@@ -1,10 +1,13 @@
 # Conveyr UI extensions
 
-This repository contains the worker SDK and an uploadable extension for editing listings owned by a partner. The worker runs on the dashboard and listing details page. It receives a start message without any Conveyr records and uses `partner.sign` to access the partner’s catalogue.
+The example release contains two independent Web Workers.
+
+- [Listing details](examples/listings/index.ts) displays the title, SKU and sync status supplied by Conveyr when a merchant opens the app in the listing dock. It makes no requests and has no editing controls. The host sends these fields only on `listing.details` with the `listings.read` permission. Without that permission the worker explains why the details are unavailable.
+- [App settings](examples/settings/index.ts) opens a full page for a connected merchant owner to edit packing instructions. This worker receives no listing data. It requests a signature only when the user submits the form.
 
 ## Build the extension
 
-Install Node.js 22 or newer, then run the following from the repository root. Replace `https://api.partner.example` with the HTTPS origin of your partner service.
+Use Node.js 22 or newer. The seeded demo uses a reserved HTTPS origin.
 
 ```sh
 npm ci
@@ -12,24 +15,24 @@ npm test
 npm run build:listings -- https://api.partner.example
 ```
 
-Submit `dist/listings/extension.zip` through Conveyr’s partner app release flow. Enter the same HTTPS origin in **Requested origins**. The build embeds only the public origin. The signing key belongs on the partner server.
+The output is `dist/listings/extension.zip`. It contains [manifest.json](examples/listings/manifest.json), `listing.js` and `settings.js` at the archive root. Each entry is a self-contained classic worker. The manifest declares the two placements, and Conveyr determines the installation’s permissions.
 
-The ZIP contains [manifest.json](examples/listings/manifest.json) and one self-contained classic worker. The dashboard and listing details page share `listings.js`. Each page starts its own worker when it opens. To use a different worker on another page, add a target and entry to the manifest and include the referenced file at the root of the ZIP. The available targets are `listing.details`, `order.details` and `dashboard`. Each target can appear once.
+This example requires a backend that accepts `app.settings` in release manifests and grants `listings.read` to authorized installations alongside `partner.sign`. The previous single-worker seed must be replaced before the new demo appears.
 
-Use a numeric version such as `1.0.0` and protocol version 1. Keep the archive and each worker within 1 MiB. Conveyr computes the archive and worker hashes and approves all placements as one release. Include every placement and HTTPS origin you want to keep. To change only the origins, resubmit the same ZIP with the new list. Generate a signing key in Conveyr and install it on the partner server. Use the 64-character key as ASCII text when verifying signatures.
+## Try the demo
 
-## Partner API
+1. Submit the ZIP through Conveyr’s release flow with the requested origin `https://api.partner.example`. Configure signing, have a separate reviewer approve the release and connect the app to a test merchant.
+2. Open a listing and select the app from **Apps**. Compare the title, SKU and sync status to the listing. Open a second listing to check the context changes.
+3. As the merchant owner, open **Merchant Settings → Integrations → Manage → Open app settings**. Enter packing instructions and select **Simulate save**.
+4. Conveyr signs the request for the example endpoint. The worker discards the signed response without contacting the reserved domain or persisting the instructions. Reloading clears the field.
 
-On each click, `fetchConveyrSignature({ method: 'POST', url, payload })` requests a signature through the host. The host supplies the active release ID. The worker forwards the serialized body unchanged with the `Conveyr-Signature` header, omits credentials and refuses redirects.
+## Connect a partner API
 
-Verify the signature as `v1=` followed by the lowercase hex HMAC-SHA256 of the exact UTF-8 body. Check the signed identity, grant, method, URL and payload. Enforce the 60-second lifetime and single-use nonce with shared replay protection. Treat the opaque browser origin as untrusted.
+To test delivery, build with your own approved HTTPS origin in place of `https://api.partner.example` and request that same origin on the release. Only the exact seeded origin enables simulation. Install the Conveyr app signing key on the partner server. Never include the key in a worker.
 
-The partner service must authorize each signed POST for the verified user and account, enforce record ownership on updates, and allow the worker's cross-origin requests with the `Content-Type` and `Conveyr-Signature` headers.
+**Save settings** requests a signature for `POST /v1/settings/update` with a payload such as `{"packingInstructions":"Use recyclable packing paper"}`. The host supplies the active release ID. The worker forwards the serialized body unchanged with the `Conveyr-Signature` header, omits credentials and refuses redirects. Any 2xx response indicates acceptance. A failed request leaves the draft editable.
 
-- `/v1/listings/list` receives `{"limit":20}` in the signed payload and returns up to 20 records such as `{"listings":[{"id":"partner-205","sku":"MUG-02","title":"Stoneware mug"}]}`.
-- `/v1/listings/update` receives `{"id":"partner-205","title":"Blue mug"}` and returns the saved record as `{"listing":{"id":"partner-205","sku":"MUG-02","title":"Blue mug"}}`.
-
-Use unique nonempty string IDs up to 128 characters, SKUs up to 100 characters and titles of 1–100 characters.
+Verify the signature as `v1=` followed by the lowercase hex HMAC-SHA256 of the exact UTF-8 body using the 64-character key as ASCII text. Verify the signed identity, grant, method and URL, authorize the user for the merchant, and validate the instructions (1–200 characters). Enforce the 60-second lifetime and single-use nonce with shared replay protection. Allow CORS for the opaque worker origin with the `Content-Type` and `Conveyr-Signature` headers. Never trust the browser origin as proof of identity.
 
 ## Write an extension
 
@@ -41,13 +44,6 @@ Start with `examples/listings/index.ts`. Import `definePartnerExtension` from `@
 - The SDK sends only changed properties through Remote DOM after the first render. Handlers stay inside the worker. The host independently validates every mutation.
 
 The SDK runs in a worker with an opaque origin and restrictive CSP. Bundle all imports. Workers cannot access the host DOM or its storage. Network requests are limited to the approved HTTPS origins.
-
-## Verify the installation
-
-1. Generate a signing key in the partner app and configure the partner service.
-2. Have a separate reviewer check the ZIP, placements and origin, then approve the release.
-3. Connect the app to a test merchant and open the dashboard or listing details page.
-4. Select **Load listings**, choose a partner listing, edit its title and select **Save title**. Reload and load the catalogue again to confirm the change persisted at the partner.
 
 ## SDK development
 

@@ -40,7 +40,7 @@ Start with `examples/listings/index.ts`. Import `definePartnerExtension` from `@
 
 The SDK infers `Component`, `Props<Name>`, `Slots<Name>` and `InputFor<Name>` from the version 1 schema. Use the SDK types when writing workers. The Vue library has additional host-only options.
 
-- Give each component a unique ID (1–64 ASCII letters, digits, underscores or hyphens). Use up to 32 components total and eight levels of nesting. Return fresh descriptions for every render. Keep IDs and positions stable to preserve focus.
+- Give each component a unique ID (1–64 ASCII letters, digits, underscores or hyphens). Use up to 32 roots and eight levels of nesting. The 256-component limit counts all roots and their descendants, including named slots. Return fresh descriptions for every render. Keep IDs and positions stable to preserve focus.
 - Use `children` for default content and `slots` for named arrays such as a card's `footer`, a table's `header` or a tab's `panel-first`. Place table cells inside rows and rows inside a table. Use `DescriptionListItem` in the `items` slot and `BadgeAction` in a badge's `actions` slot.
 - See [the nested example](examples/components/index.ts) for a switch, table, badge and confirmation dialog. Dialogs use a visible trigger and open only when the user activates it. Links must use the app's approved HTTPS origins. Copy controls copy the value shown to the user.
 - Keep plain text within 4096 characters, editable text within 500 characters, and choice lists within 20 entries. A worker message must fit the sandbox budget of 65,536 characters and 4,096 visited values. Avoid HTML, CSS, class names or native event objects.

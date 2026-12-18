@@ -43,13 +43,20 @@ interface Tree {
     components: Map<string, Component>
 }
 
+const maxRoots = 32;
+const maxComponents = 256;
+
 function serialize(components: readonly Component[]): Tree {
+    // Replacing all roots takes one removal and one insertion per root, up to 64 records.
+    if (components.length > maxRoots) throw new Error(`Extensions support up to ${maxRoots} roots.`);
+
     const index = new Map<string, Component>();
 
     function node(component: Component, depth: number, parent?: ElementName, slot?: string): RemoteElementSerialization {
         const { id, element, properties, children = [], slots = {} } = component;
         if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id) || id === ROOT_ID || index.has(id)) throw new Error('Invalid or duplicate component ID.');
-        if (index.size >= 32 || depth > 8) throw new Error('Extensions support 32 components and eight levels of nesting.');
+        if (index.size >= maxComponents) throw new Error(`Extensions support up to ${maxComponents} components in total.`);
+        if (depth > 8) throw new Error('Extensions support up to eight levels of nesting.');
         if (!acceptsChild(parent, element, slot ?? 'default')) throw new Error(`Invalid placement for ${element} (${id}).`);
 
         index.set(id, component);

@@ -70,3 +70,36 @@ test('replaces a changed subtree and stops dispatching to removed controls', asy
     assert.equal(receiver.get({ id: 'box' }).children.length, 0);
     assert.deepEqual(messages, [{ type: 'complete', request: 1 }]);
 });
+
+function renderTree(roots) {
+    return worker(`
+        import { definePartnerExtension } from './src/index.ts';
+        definePartnerExtension(() => () => ${JSON.stringify(roots)});
+    `);
+}
+
+function stack(id, depth = 1) {
+    return {
+        id, element: 'Stack', properties: {},
+        children: depth > 1 ? [stack(id + '-child', depth - 1)] : [],
+    };
+}
+
+test('counts up to 256 components across all roots and descendants', async () => {
+    const roots = Array.from({ length: 32 }, (_, index) => stack(String(index), 8));
+
+    const { receiver } = await renderTree(roots);
+
+    assert.equal(receiver.root.children.length, 32);
+    assert.ok(receiver.get({ id: '31' + '-child'.repeat(7) }));
+
+    roots[31].children.push(stack('extra'));
+    await assert.rejects(renderTree(roots), /256 components/);
+});
+
+test('enforces the root and nesting limits independently of the total', async () => {
+    const roots = Array.from({ length: 33 }, (_, index) => stack(String(index)));
+
+    await assert.rejects(renderTree(roots), /32 roots/);
+    await assert.rejects(renderTree([stack('deep', 9)]), /eight levels/);
+});

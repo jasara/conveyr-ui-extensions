@@ -21,9 +21,9 @@ This example requires a backend that accepts `app.settings` in release manifests
 
 ## Try the demo
 
-1. Submit the ZIP through Conveyr’s release flow with the requested origin `https://api.partner.example`. Configure signing, have a separate reviewer approve the release and connect the app to a test merchant.
+1. Submit the ZIP through Conveyr’s release flow with the requested origin `https://api.partner.example`. Configure signing, have a separate reviewer approve the release and connect the app to a test account. The local seed already connects the app to Demo Center.
 2. Open a listing and select the app from **Apps**. Compare the title, SKU and sync status to the listing. Open a second listing to check the context changes.
-3. As the merchant owner, open **Merchant Settings → Integrations → Manage → Open app settings**. Enter packing instructions and select **Simulate save**.
+3. As the Demo Center owner, use **Staff Login → Account Settings → Integrations → Manage → Open app settings**. Merchant installations use **Merchant Settings** instead. Enter packing instructions and select **Simulate save**.
 4. Conveyr signs the request for the example endpoint. The worker discards the signed response without contacting the reserved domain or persisting the instructions. Reloading clears the field.
 
 ## Connect a partner API
@@ -38,13 +38,19 @@ Verify the signature as `v1=` followed by the lowercase hex HMAC-SHA256 of the e
 
 Start with `examples/listings/index.ts`. Import `definePartnerExtension` from `@jasara/conveyr-ui-extensions` and pass a setup function. Each worker gets its own closure. Return a function that creates a fresh array of component descriptions from the current state.
 
-- Keep the IDs, component types and order stable. The host currently supports a flat list of up to 32 components.
-- Use `Alert` for plain text, `Input` for text edits, `NativeSelect` for up to 20 plain-text options and `PrimaryButton` for actions. The TypeScript definitions in `src/index.ts` describe each allowed property and handler.
+The SDK infers `Component`, `Props<Name>`, `Slots<Name>` and `InputFor<Name>` from the version 1 schema. Use the SDK types when writing workers. The Vue library has additional host-only options.
+
+- Give each component a unique ID (1–64 ASCII letters, digits, underscores or hyphens). Use up to 32 roots and eight levels of nesting. The 256-component limit counts all roots and their descendants, including named slots. Return fresh descriptions for every render. Keep IDs and positions stable to preserve focus.
+- Use `children` for default content and `slots` for named arrays such as a card's `footer`, a table's `header` or a tab's `panel-first`. Place table cells inside rows and rows inside a table. Use `DescriptionListItem` in the `items` slot and `BadgeAction` in a badge's `actions` slot.
+- See [the nested example](examples/components/index.ts) for a switch, table, badge and confirmation dialog. Dialogs use a visible trigger and open only when the user activates it. Links must use the app's approved HTTPS origins. Copy controls copy the value shown to the user.
+- Keep plain text within 4096 characters, editable text within 500 characters, and choice lists within 20 entries. A worker message must fit the sandbox budget of 65,536 characters and 4,096 visited values. Avoid HTML, CSS, class names or native event objects.
 - Update state synchronously in `onInput`. Return a promise from `onClick` to keep the host button busy while work is in progress. Save the submitted value before awaiting so newer edits survive.
-- The SDK sends only changed properties through Remote DOM after the first render. Handlers stay inside the worker. The host independently validates every mutation.
+- The SDK sends property updates through Remote DOM. Changing the tree structure or property names replaces the roots. Handlers stay inside the worker. The host independently validates every mutation.
 
 The SDK runs in a worker with an opaque origin and restrictive CSP. Bundle all imports. Workers cannot access the host DOM or its storage. Network requests are limited to the approved HTTPS origins.
 
 ## SDK development
 
 `npm run build` produces the SDK module and declarations in `dist/sdk/`. The package is private. Use `npm pack` after building to test the SDK in another project. `npm test` builds the SDK and tests a temporary release without replacing your submission ZIP.
+
+The host owns the shared version 1 schema. From this repository, run `npm run sync:schema -- /path/to/conveyr-ui` to refresh `src/schemaV1.ts` from a reviewed host checkout. Commit the generated snapshot with the SDK so builds stay reproducible. Use `npm run sync:schema -- /path/to/conveyr-ui --check` to verify parity. Deploy the host before releasing an extension that uses new capabilities.

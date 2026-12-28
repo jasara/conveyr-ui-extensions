@@ -38,6 +38,14 @@ export function jsx(type: ElementType, props: object, key?: Key): JsxElement {
     return { [marker]: true, type, props, key: key ?? (props as { key?: Key }).key } as JsxElement;
 }
 
+// The automatic transform falls back to createElement from the package root when a key follows spread props.
+export function createElement(type: ElementType, config: object | null, ...children: Renderable[]): JsxElement {
+    const { key, ...props } = (config ?? {}) as { key?: Key };
+    if (children.length > 0) Object.assign(props, { children: children.length === 1 ? children[0] : children });
+
+    return jsx(type, props, key);
+}
+
 export function Fragment({ children }: { children?: Renderable }): Renderable {
     return children;
 }
@@ -67,6 +75,11 @@ function hash(value: string): string {
     return (4294967296 * (2097151 & second) + (first >>> 0)).toString(36);
 }
 
+// Encoding keeps a key from containing path separators, so different keys never share a path.
+function segment(key: Key): string {
+    return `#${encodeURIComponent(key)}`;
+}
+
 function isJsx(value: object): value is JsxElement {
     return Object.hasOwn(value, marker);
 }
@@ -80,7 +93,7 @@ function host(element: ElementName, node: JsxElement, parent: Scope): Component 
         // Siblings are counted per element so inserting a different element keeps the others' IDs and focus.
         const count = parent.counts.get(element) ?? 0;
         if (node.key === undefined) parent.counts.set(element, count + 1);
-        id = `${element}-${hash(`${parent.path}/${node.key === undefined ? `${element}:${count}` : `#${node.key}`}`)}`;
+        id = `${element}-${hash(`${parent.path}/${node.key === undefined ? `${element}:${count}` : segment(node.key)}`)}`;
     }
 
     const named: Record<string, Component[]> = {};
@@ -118,7 +131,7 @@ function collect(content: Renderable, parent: Scope, output: Component[] = []): 
     }
 
     // Fragments and partner components are transparent. A key gives their content its own stable scope.
-    const inner = content.key === undefined ? parent : scope(`${parent.path}/#${content.key}`);
+    const inner = content.key === undefined ? parent : scope(`${parent.path}/${segment(content.key)}`);
 
     return collect(content.type(content.props), inner, output);
 }

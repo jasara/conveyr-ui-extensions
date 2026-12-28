@@ -11,7 +11,7 @@ import { normalize, type Renderable } from './jsx.js';
 import { acceptsChild, isInputFor, type Clickable, type ElementName, type InputFor, type InputValue, type Props, type Slots } from './schemaV1.js';
 
 export * from './components.js';
-export { Fragment, type ElementComponent, type ElementProps, type JsxElement, type Key, type Renderable } from './jsx.js';
+export { createElement, Fragment, type ElementComponent, type ElementProps, type JsxElement, type Key, type Renderable } from './jsx.js';
 export { fetchConveyrSignature, SignatureError, type PartnerRequest, type SignedRequest } from './signature.js';
 export type { ElementName, InputFor, Props, Slots } from './schemaV1.js';
 

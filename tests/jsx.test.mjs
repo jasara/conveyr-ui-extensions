@@ -145,6 +145,27 @@ test('explicit IDs and keys keep identities when items move', async () => {
     assert.deepEqual(Object.fromEntries(after.map(node => [receiver.get(node).properties.text, node.id])), before);
 });
 
+test('keys after spread props bundle and distinct keys never share a generated ID', async () => {
+    const { receiver, ids } = await worker(`
+        import { definePartnerExtension, Badge, Fragment, Stack } from './src/index.ts';
+        const props = { text: 'Spread' };
+        definePartnerExtension(() => () => (
+            <Stack>
+                <Badge {...props} key="spread" />
+                <Badge key="group/badge:0" text="Keyed" />
+                <Fragment key="group"><Badge text="Nested" /></Fragment>
+                <Badge key="outer/#inner" text="Escaped" />
+                <Fragment key="outer"><Badge key="inner" text="Pair" /></Fragment>
+            </Stack>
+        ));
+    `);
+    const children = ids()[0].children;
+
+    assert.deepEqual(children.map(node => receiver.get(node).properties.text), ['Spread', 'Keyed', 'Nested', 'Escaped', 'Pair']);
+    assert.equal(new Set(children.map(node => node.id)).size, 5);
+    assert.ok(children.every(node => valid.test(node.id)));
+});
+
 test('fragments, partner components and legacy descriptions render together', async () => {
     const { receiver, ids } = await worker(`
         import { definePartnerExtension, Badge, Fragment, Table, TableCell, TableRow, Tabs } from './src/index.ts';

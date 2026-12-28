@@ -75,9 +75,10 @@ function hash(value: string): string {
     return (4294967296 * (2097151 & second) + (first >>> 0)).toString(36);
 }
 
-// Encoding keeps a key from containing path separators, so different keys never share a path.
+// Escaping keeps a key from containing path separators, so different keys never share a path.
+// Only the separators and the escape character change, so any string, even with lone surrogates, is accepted.
 function segment(key: Key): string {
-    return `#${encodeURIComponent(key)}`;
+    return `#${String(key).replace(/[%/#:]/g, character => `%${character.charCodeAt(0).toString(16)}`)}`;
 }
 
 function isJsx(value: object): value is JsxElement {

@@ -156,13 +156,15 @@ test('keys after spread props bundle and distinct keys never share a generated I
                 <Fragment key="group"><Badge text="Nested" /></Fragment>
                 <Badge key="outer/#inner" text="Escaped" />
                 <Fragment key="outer"><Badge key="inner" text="Pair" /></Fragment>
+                <Badge key={'\\uD800'} text="Surrogate" />
+                <Badge key="%2f" text="Percent" />
             </Stack>
         ));
     `);
     const children = ids()[0].children;
 
-    assert.deepEqual(children.map(node => receiver.get(node).properties.text), ['Spread', 'Keyed', 'Nested', 'Escaped', 'Pair']);
-    assert.equal(new Set(children.map(node => node.id)).size, 5);
+    assert.deepEqual(children.map(node => receiver.get(node).properties.text), ['Spread', 'Keyed', 'Nested', 'Escaped', 'Pair', 'Surrogate', 'Percent']);
+    assert.equal(new Set(children.map(node => node.id)).size, 7);
     assert.ok(children.every(node => valid.test(node.id)));
 });
 

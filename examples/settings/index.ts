@@ -1,4 +1,4 @@
-import { definePartnerExtension, fetchConveyrSignature, SignatureError } from '@jasara/conveyr-ui-extensions';
+import { definePartnerExtension, fetchConveyrSignature, SignatureError } from '@prepbusiness/ui-extensions';
 
 declare const partnerOrigin: string;
 

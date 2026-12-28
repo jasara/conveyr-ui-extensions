@@ -9,9 +9,13 @@
         "noUncheckedIndexedAccess": true,
         "noUnusedLocals": true,
         "verbatimModuleSyntax": true,
+        "jsx": "react-jsx",
+        "jsxImportSource": "@prepbusiness/ui-extensions",
         "paths": {
-            "@jasara/conveyr-ui-extensions": ["./src/index.ts"]
+            "@prepbusiness/ui-extensions": ["./src/index.ts"],
+            "@prepbusiness/ui-extensions/jsx-runtime": ["./src/jsx-runtime.ts"],
+            "@prepbusiness/ui-extensions/jsx-dev-runtime": ["./src/jsx-dev-runtime.ts"]
         }
     },
-    "include": ["src", "examples"]
+    "include": ["src", "examples", "tests/types"]
 }

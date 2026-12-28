@@ -1,5 +1,5 @@
 {
-    "name": "@jasara/conveyr-ui-extensions",
+    "name": "@prepbusiness/ui-extensions",
     "version": "0.1.0",
     "private": true,
     "type": "module",
@@ -7,6 +7,14 @@
         ".": {
             "types": "./dist/sdk/index.d.ts",
             "import": "./dist/sdk/index.js"
+        },
+        "./jsx-runtime": {
+            "types": "./dist/sdk/jsx-runtime.d.ts",
+            "import": "./dist/sdk/jsx-runtime.js"
+        },
+        "./jsx-dev-runtime": {
+            "types": "./dist/sdk/jsx-dev-runtime.d.ts",
+            "import": "./dist/sdk/jsx-dev-runtime.js"
         }
     },
     "files": ["dist/sdk"],

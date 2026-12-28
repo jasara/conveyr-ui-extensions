@@ -7,14 +7,53 @@ import {
     type RemoteElementSerialization,
     type RemoteMutationRecord,
 } from '@remote-dom/core';
+import { normalize, type Renderable } from './jsx.js';
 import { acceptsChild, isInputFor, type Clickable, type ElementName, type InputFor, type InputValue, type Props, type Slots } from './schemaV1.js';
 
+export * from './components.js';
+export { createElement, Fragment, type ElementComponent, type ElementProps, type JsxElement, type Key, type Renderable } from './jsx.js';
 export { fetchConveyrSignature, SignatureError, type PartnerRequest, type SignedRequest } from './signature.js';
 export type { ElementName, InputFor, Props, Slots } from './schemaV1.js';
 
-export interface ExtensionContext {
-    listing?: Readonly<{ title: string, sku: string, status: string }>
+export type ListingContext = Readonly<{ title: string, sku: string, status: string }>;
+export type OrderContext = Readonly<{ id: number, orderId: string, status: string }>;
+export type InventoryContext = Readonly<{ id: number, title: string, merchantSku: string }>;
+export type InboundShipmentContext = Readonly<{ id: string, name: string | null, status: string }>;
+export type OutboundShipmentContext = Readonly<{ id: number, name: string | null, status: string }>;
+
+// The entity each detail target may receive. Conveyr sends it only when the installation has the target's read permission.
+export interface EntityContexts {
+    'listing.details': { listing: ListingContext }
+    'order.details': { order: OrderContext }
+    'inventory.details': { inventory: InventoryContext }
+    'inbound_shipment.details': { inboundShipment: InboundShipmentContext }
+    'outbound_shipment.details': { outboundShipment: OutboundShipmentContext }
 }
+
+export interface ExtensionContext {
+    listing?: ListingContext
+    order?: OrderContext
+    inventory?: InventoryContext
+    inboundShipment?: InboundShipmentContext
+    outboundShipment?: OutboundShipmentContext
+}
+
+const entities = {
+    'dashboard': undefined,
+    'listing.details': 'listing',
+    'order.details': 'order',
+    'inventory.details': 'inventory',
+    'inbound_shipment.details': 'inboundShipment',
+    'outbound_shipment.details': 'outboundShipment',
+    'orders.index': undefined,
+    'inventory.index': undefined,
+    'app.settings': undefined,
+} as const satisfies Record<string, keyof ExtensionContext | undefined>;
+
+export type ExtensionTarget = keyof typeof entities;
+export type TargetContext<Target extends ExtensionTarget> = Target extends keyof EntityContexts
+    ? Partial<EntityContexts[Target]>
+    : Record<never, never>;
 
 type HostMessage =
     | ({ type: 'start' } & ExtensionContext)
@@ -36,7 +75,8 @@ export type Component = {
       & (Clickable<Name> extends true ? { onClick: () => void | Promise<void> } : unknown)
 }[ElementName];
 
-type Render = () => readonly Component[];
+// Return JSX, a fragment, or an array of JSX elements and component descriptions.
+export type Render = () => Renderable;
 
 interface Tree {
     roots: RemoteElementSerialization[]
@@ -128,7 +168,7 @@ export function definePartnerExtension(setup: (context: ExtensionContext) => Ren
     function refresh(): void {
         if (!render) return;
 
-        const next = serialize(render());
+        const next = serialize(normalize(render()));
         const records = mutations(tree, next);
         tree = next;
 
@@ -153,7 +193,8 @@ export function definePartnerExtension(setup: (context: ExtensionContext) => Ren
 
     self.addEventListener('message', ({ data }: MessageEvent<HostMessage>) => {
         if (data.type === 'start' && !render) {
-            render = setup({ listing: data.listing });
+            const { listing, order, inventory, inboundShipment, outboundShipment } = data;
+            render = setup({ listing, order, inventory, inboundShipment, outboundShipment });
             refresh();
 
             return;
@@ -173,4 +214,12 @@ export function definePartnerExtension(setup: (context: ExtensionContext) => Ren
             return click(component.onClick, data.request);
         }
     });
+}
+
+// Narrow the context to the entity the target can receive. Other targets receive no entity.
+export function defineExtension<const Target extends ExtensionTarget>(target: Target, setup: (context: TargetContext<Target>) => Render): void {
+    if (!Object.hasOwn(entities, target)) throw new Error(`Unknown extension target: ${target}.`);
+
+    const key = entities[target];
+    definePartnerExtension(context => setup((key ? { [key]: context[key] } : {}) as TargetContext<Target>));
 }

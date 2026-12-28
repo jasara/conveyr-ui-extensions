@@ -1,4 +1,4 @@
-import { definePartnerExtension } from '@jasara/conveyr-ui-extensions';
+import { definePartnerExtension } from '@prepbusiness/ui-extensions';
 
 definePartnerExtension(() => {
     let wrap = false;

@@ -3,7 +3,10 @@
         "target": "ES2022",
         "module": "ESNext",
         "moduleResolution": "Bundler",
-        "lib": ["ES2022", "WebWorker"],
+        "lib": [
+            "ES2022",
+            "WebWorker"
+        ],
         "types": [],
         "strict": true,
         "noUncheckedIndexedAccess": true,
@@ -12,10 +15,23 @@
         "jsx": "react-jsx",
         "jsxImportSource": "@prepbusiness/ui-extensions",
         "paths": {
-            "@prepbusiness/ui-extensions": ["./src/index.ts"],
-            "@prepbusiness/ui-extensions/jsx-runtime": ["./src/jsx-runtime.ts"],
-            "@prepbusiness/ui-extensions/jsx-dev-runtime": ["./src/jsx-dev-runtime.ts"]
+            "@prepbusiness/ui-extensions": [
+                "./src/index.ts"
+            ],
+            "@prepbusiness/ui-extensions/jsx-runtime": [
+                "./src/jsx-runtime.ts"
+            ],
+            "@prepbusiness/ui-extensions/jsx-dev-runtime": [
+                "./src/jsx-dev-runtime.ts"
+            ]
         }
     },
-    "include": ["src", "examples", "tests/types"]
+    "include": [
+        "src",
+        "examples",
+        "tests/types"
+    ],
+    "exclude": [
+        "src/node"
+    ]
 }

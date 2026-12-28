@@ -18,9 +18,10 @@ export interface ReleaseManifest {
     extensions: { target: ReleaseTarget, entry: string }[]
 }
 
+// Default local limits checked before upload. Conveyr validates every release again when it is submitted.
 export const limits = {
-    entryBytes: 0,
-    archiveBytes: 0,
+    entryBytes: 1024 * 1024,
+    archiveBytes: 5 * 1024 * 1024,
 };
 
 export interface PackOptions {
@@ -36,6 +37,9 @@ export interface PackOptions {
     define?: Record<string, string>
     tsconfig?: string
     minify?: boolean
+    // Overrides the default size limits in bytes.
+    maxEntryBytes?: number
+    maxArchiveBytes?: number
 }
 
 export interface PackedFile {
@@ -71,7 +75,6 @@ export function validateManifest(value: unknown): ReleaseManifest {
     if (!Array.isArray(extensions) || !extensions.length) throw new ReleaseError('The manifest must declare at least one extension.');
 
     const seen = new Set<string>();
-    const entries = new Set<string>();
     for (const [index, extension] of extensions.entries()) {
         if (!isRecord(extension)) throw new ReleaseError(`Extension ${index + 1} must be an object.`);
 
@@ -85,7 +88,6 @@ export function validateManifest(value: unknown): ReleaseManifest {
         }
 
         seen.add(target);
-        entries.add(entry);
     }
 
     return value as unknown as ReleaseManifest;
@@ -112,6 +114,8 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
     const outDir = resolve(options.outDir ?? 'dist');
     const archivePath = join(outDir, options.archive ?? 'extension.zip');
     const sources = options.sources ?? {};
+    const maxEntryBytes = options.maxEntryBytes ?? limits.entryBytes;
+    const maxArchiveBytes = options.maxArchiveBytes ?? limits.archiveBytes;
 
     const manifestBytes = await readFile(manifestPath);
     let parsed: unknown;
@@ -136,8 +140,8 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
         if (!sourceExtensions.some(extension => source.endsWith(extension))) throw new ReleaseError(`The source for ${entry} must be a .ts, .tsx or .js file.`);
 
         const bytes = await bundleWorker(source, { define: options.define, tsconfig: options.tsconfig, minify: options.minify ?? true });
-        if (bytes.byteLength > limits.entryBytes) {
-            throw new ReleaseError(`${entry} is ${bytes.byteLength} bytes. Entries must not exceed ${limits.entryBytes} bytes.`);
+        if (bytes.byteLength > maxEntryBytes) {
+            throw new ReleaseError(`${entry} is ${bytes.byteLength} bytes. Entries must not exceed ${maxEntryBytes} bytes.`);
         }
 
         await writeFile(join(outDir, entry), bytes);
@@ -146,8 +150,8 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
     }
 
     const zip = zipSync(archive, { mtime: new Date('1980-01-01T00:00:00Z') });
-    if (zip.byteLength > limits.archiveBytes) {
-        throw new ReleaseError(`${basename(archivePath)} is ${zip.byteLength} bytes. Archives must not exceed ${limits.archiveBytes} bytes.`);
+    if (zip.byteLength > maxArchiveBytes) {
+        throw new ReleaseError(`${basename(archivePath)} is ${zip.byteLength} bytes. Archives must not exceed ${maxArchiveBytes} bytes.`);
     }
 
     await writeFile(archivePath, zip);

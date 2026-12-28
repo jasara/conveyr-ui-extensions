@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { promisify } from 'node:util';
+import { unzipSync } from 'fflate';
+import { createTestHost } from '../dist/sdk/node/testing.js';
+import { pack, ReleaseError, targets, validateManifest } from '../dist/sdk/node/pack.js';
+
+const run = promisify(execFile);
+const cli = 'dist/sdk/node/cli.js';
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+const sources = {
+    ts: `import { Alert, defineExtension } from '@prepbusiness/ui-extensions';
+declare const label: string;
+defineExtension('dashboard', () => () => [Alert({ id: 'alert', title: label, description: 'Dashboard', tone: 'info' })]);`,
+    tsx: `import { Card, defineExtension } from '@prepbusiness/ui-extensions';
+defineExtension('order.details', ({ order }) => () => <Card id="card" title={order ? order.orderId : 'None'} />);`,
+    js: `import { Alert, definePartnerExtension } from '@prepbusiness/ui-extensions';
+definePartnerExtension(() => () => [Alert({ id: 'alert', title: 'Plain', description: 'Plain', tone: 'info' })]);`,
+};
+
+// Fixtures live inside the repository so the SDK resolves through tsconfig.json paths.
+async function fixture(context, extensions, files = {}) {
+    const directory = await mkdtemp('dist/test-pack-');
+    context.after(() => rm(directory, { recursive: true, force: true }));
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify({ version: '1.2.3', protocol_version: 1, extensions }));
+    for (const [name, contents] of Object.entries(files)) {
+        await mkdir(join(directory, name, '..'), { recursive: true });
+        await writeFile(join(directory, name), contents);
+    }
+
+    return directory;
+}
+
+test('packs every target from .ts, .tsx and .js entries with the CLI', async (context) => {
+    const kinds = ['ts', 'tsx', 'js'];
+    const extensions = targets.map((target, index) => ({ target, entry: `entry-${index}.js` }));
+    const files = Object.fromEntries(targets.map((_, index) => {
+        const kind = kinds[index % 3];
+        const name = index === 3 ? `entry-${index}/index.${kind}` : `entry-${index}.${kind}`;
+
+        return [name, sources[kind]];
+    }));
+    const directory = await fixture(context, extensions, files);
+    const out = join(directory, 'out');
+
+    const { stdout } = await run(process.execPath, [cli, 'pack', '--manifest', join(directory, 'manifest.json'), '--out', out, '--archive', 'release.zip', '--define', 'label="Hello"']);
+
+    const zip = await readFile(join(out, 'release.zip'));
+    const archive = unzipSync(zip);
+    assert.deepEqual(Object.keys(archive).sort(), ['manifest.json', ...extensions.map(({ entry }) => entry)].sort());
+    assert.deepEqual(Buffer.from(archive['manifest.json']), await readFile(join(directory, 'manifest.json')));
+    assert.match(stdout, new RegExp(`^${sha256(zip)}  .*release\\.zip \\(${zip.byteLength} bytes\\)$`, 'm'));
+    for (const name of Object.keys(archive)) {
+        assert.match(stdout, new RegExp(`^${sha256(archive[name])}  ${name.replace('.', '\\.')} \\(${archive[name].byteLength} bytes\\)$`, 'm'));
+    }
+
+    // Each entry is a self-contained classic worker: no module syntax or unresolved imports.
+    for (const { entry } of extensions) {
+        const code = new TextDecoder().decode(archive[entry]);
+        assert.deepEqual(Buffer.from(archive[entry]), await readFile(join(out, entry)));
+        assert.doesNotMatch(code, /\bimport\s*[{("']|\bexport\s|require\(/);
+    }
+
+    const dashboard = await createTestHost({ contents: new TextDecoder().decode(archive['entry-0.js']), loader: 'js' });
+    await dashboard.start();
+    assert.equal(dashboard.props('alert').title, 'Hello');
+
+    const order = await createTestHost({ contents: new TextDecoder().decode(archive['entry-1.js']), loader: 'js' });
+    await order.start({ order: { id: 1, orderId: 'ORD-1', status: 'open' } });
+    assert.equal(order.props('card').title, 'ORD-1');
+});
+
+test('the default manifest and output paths are relative to the working directory', async (context) => {
+    const directory = await fixture(context, [{ target: 'dashboard', entry: 'main.js' }], { 'src/main.ts': sources.ts });
+    const { stdout } = await run(process.execPath, ['../../' + cli, 'pack', '--source', 'main.js=src/main.ts', '--define', 'label="x"', '--no-minify'], { cwd: directory });
+
+    assert.match(stdout, /dist\/extension\.zip/);
+    const archive = unzipSync(await readFile(join(directory, 'dist/extension.zip')));
+    assert.deepEqual(Object.keys(archive).sort(), ['main.js', 'manifest.json']);
+    assert.match(new TextDecoder().decode(archive['main.js']), /\n {2}/);
+});
+
+test('validates the manifest', () => {
+    const valid = { version: '1.0.0-beta.1+build.5', protocol_version: 1, extensions: [{ target: 'app.settings', entry: 'settings.js' }] };
+    assert.equal(validateManifest(valid), valid);
+
+    const invalid = [
+        [[], /JSON object/],
+        [{ ...valid, protocol_version: 2 }, /protocol_version must be 1/],
+        [{ ...valid, protocol_version: undefined }, /protocol_version must be 1/],
+        [{ ...valid, version: '1.0' }, /semantic version/],
+        [{ ...valid, version: '01.0.0' }, /semantic version/],
+        [{ ...valid, extensions: [] }, /at least one/],
+        [{ ...valid, extensions: ['settings.js'] }, /must be an object/],
+        [{ ...valid, extensions: [{ target: 'listing.index', entry: 'a.js' }] }, /unknown target/],
+        [{ ...valid, extensions: [{ target: 'dashboard', entry: 'a.js' }, { target: 'dashboard', entry: 'b.js' }] }, /more than once/],
+        [{ ...valid, extensions: [{ target: 'dashboard', entry: 'src/a.js' }] }, /archive root/],
+        [{ ...valid, extensions: [{ target: 'dashboard', entry: 'a.ts' }] }, /archive root/],
+    ];
+    for (const [manifest, message] of invalid) {
+        assert.throws(() => validateManifest(manifest), error => error instanceof ReleaseError && message.test(error.message));
+    }
+    assert.equal(targets.length, 9);
+});
+
+test('rejects missing, ambiguous and unknown sources', async (context) => {
+    const missing = await fixture(context, [{ target: 'dashboard', entry: 'main.js' }]);
+    await assert.rejects(pack({ manifest: join(missing, 'manifest.json'), outDir: join(missing, 'out') }), /No source found for main\.js/);
+    await assert.rejects(pack({ manifest: join(missing, 'manifest.json'), outDir: join(missing, 'out'), sources: { 'other.js': 'x.ts' } }), /no entry named other\.js/);
+
+    const ambiguous = await fixture(context, [{ target: 'dashboard', entry: 'main.js' }], { 'main.ts': sources.ts, 'main.js': sources.js });
+    await assert.rejects(pack({ manifest: join(ambiguous, 'manifest.json'), outDir: join(ambiguous, 'out') }), /Several sources match main\.js/);
+});
+
+test('enforces entry and archive size limits', async (context) => {
+    const directory = await fixture(context, [{ target: 'dashboard', entry: 'main.js' }], { 'main.js': sources.js });
+    const options = { manifest: join(directory, 'manifest.json'), outDir: join(directory, 'out') };
+
+    const { files, bytes } = await pack(options);
+    const entry = files.find(({ name }) => name === 'main.js').bytes;
+    await assert.rejects(pack({ ...options, maxEntryBytes: entry - 1 }), /main\.js is \d+ bytes\. Entries must not exceed/);
+    await assert.rejects(pack({ ...options, maxArchiveBytes: bytes - 1 }), /extension\.zip is \d+ bytes\. Archives must not exceed/);
+    await pack({ ...options, maxEntryBytes: entry, maxArchiveBytes: bytes });
+
+    await assert.rejects(run(process.execPath, [cli, 'pack', '--manifest', options.manifest, '--out', options.outDir, '--max-archive-bytes', String(bytes - 1)]), ({ code, stderr }) => {
+        assert.equal(code, 1);
+        assert.match(stderr, /^conveyr-ext: extension\.zip is/);
+
+        return true;
+    });
+});
+
+test('the CLI reports usage errors', async () => {
+    const { stdout } = await run(process.execPath, [cli, '--help']);
+    assert.match(stdout, /Usage: conveyr-ext pack/);
+
+    for (const [args, message] of [
+        [['publish'], /Unknown command publish/],
+        [['pack', '--source', 'main.js'], /--source expects name=value/],
+        [['pack', '--define', 'label=nope'], /--define label must be a JSON value/],
+        [['pack', '--max-entry-bytes', '1kb'], /positive whole number/],
+        [['pack', '--colour'], /Unknown option '--colour'/],
+    ]) {
+        await assert.rejects(run(process.execPath, [cli, ...args]), ({ code, stderr }) => code === 1 && message.test(stderr));
+    }
+});

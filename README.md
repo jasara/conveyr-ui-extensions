@@ -34,6 +34,67 @@ To test delivery, build with your own approved HTTPS origin in place of `https:/
 
 Verify the signature as `v1=` followed by the lowercase hex HMAC-SHA256 of the exact UTF-8 body using the 64-character key as ASCII text. Verify the signed identity, grant, method and URL, authorize the user for the merchant, and validate the instructions (1–200 characters). Enforce the 60-second lifetime and single-use nonce with shared replay protection. Allow CORS for the opaque worker origin with the `Content-Type` and `Conveyr-Signature` headers. Never trust the browser origin as proof of identity.
 
+### Verify signed requests
+
+`@prepbusiness/ui-extensions/server` performs these checks in Node.js with `node:crypto` and no other dependencies. Pass the raw body before any JSON parsing and a nonce store that is shared across your servers.
+
+```ts
+import { SignatureVerificationError, verifySignedRequest } from '@prepbusiness/ui-extensions/server';
+
+try {
+    const signed = await verifySignedRequest<{ packingInstructions: string }>({
+        body: rawBody, // string or bytes, exactly as received
+        signature: request.headers['conveyr-signature'],
+        key: process.env.CONVEYR_SIGNING_KEY!,
+        appId: process.env.CONVEYR_APP_ID!,
+        url: 'https://api.partner.example/v1/settings/update',
+        // Return true the first time a nonce is seen. Keep each nonce for at least maxAge.
+        consumeNonce: nonce => redis.set(`conveyr:nonce:${nonce}`, '1', { NX: true, EX: 120 }).then(Boolean),
+    });
+    // signed.user_id, signed.account_type, signed.account_id, signed.grant_id and signed.payload are now trusted.
+} catch (error) {
+    if (error instanceof SignatureVerificationError) return reply(401, error.code);
+    throw error;
+}
+```
+
+It checks the `v1=` header format, compares the HMAC in constant time, parses the body, validates the version 1 envelope (`version`, `app_id`, `method`, `url`, `grant_id`, `user_id`, `account_type`, `account_id`, `issued_at`, `nonce` and `payload`, with no other fields), matches the app, method (default `POST`) and exact URL, enforces the lifetime (`maxAge`, default 60 seconds, and `clockSkew`, default 5 seconds) and then calls `consumeNonce`. Each failure rejects with a `SignatureVerificationError` whose `code` is one of `malformed_signature`, `invalid_signature`, `malformed_body`, `unsupported_version`, `invalid_envelope`, `app_mismatch`, `method_mismatch`, `url_mismatch`, `expired`, `issued_in_future` or `replayed_nonce`. `issued_at` is accepted as Unix seconds or an ISO 8601 timestamp with a time zone. You still authorize the user for the account and validate the payload.
+
+## Package a release
+
+`conveyr-ext pack` bundles any version 1 release. It reads `manifest.json`, checks `protocol_version` is `1`, `version` is a semantic version and every target is one of the nine supported targets, then bundles each entry into a self-contained classic Web Worker with esbuild. JSX uses the SDK's automatic runtime.
+
+```sh
+npx conveyr-ext pack --manifest manifest.json --out dist --define partnerOrigin='"https://api.partner.example"'
+```
+
+By default the source for `listing.js` is `listing.ts`, `listing.tsx` or `listing.js` beside the manifest, or an `index` file in a `listing` directory. Use `--source listing.js=src/listing.tsx` to choose another file. The output directory receives each bundled entry and `extension.zip`, which contains `manifest.json` and the entries at the archive root. The command prints the SHA-256 and size of every file and the archive. Entries are limited to 1 MiB and the archive to 5 MiB before upload. Use `--max-entry-bytes` and `--max-archive-bytes` to change the local limits, `--archive` to rename the ZIP, `--tsconfig` to choose a configuration and `--no-minify` for readable output. Conveyr validates the release again when you submit it. `npm run build:listings` uses the same packager.
+
+## Test an extension
+
+`@prepbusiness/ui-extensions/testing` mounts a worker entry in Node.js without a browser or Conveyr. It works with `node:test`, Vitest and other runners.
+
+```ts
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createTestHost } from '@prepbusiness/ui-extensions/testing';
+
+test('adds a note', async () => {
+    const host = await createTestHost('src/order.tsx', {
+        target: 'order.details',
+        sign: ({ payload }) => ({ body: JSON.stringify(payload), signature: 'v1=' + '0'.repeat(64) }),
+    });
+    await host.start({ order: { id: 42, orderId: 'ORD-1001', status: 'processing' } });
+
+    const [textarea] = host.findAll('Textarea');
+    await host.input(textarea!.id, 'Fragile');
+    await host.click('add-note'); // resolves once the worker reports complete
+    assert.equal(host.findAll('Alert')[0]?.properties.description, 'Fragile');
+});
+```
+
+`createTestHost` accepts a file path or `{ contents, loader }` and the packager's `define` and `tsconfig` options. `start` accepts the entity context for the target. `tree()`, `get(id)`, `props(id)` and `findAll(element)` inspect the rendered components, including the `slot` each one occupies. `input(id, value)` and `click(id)` dispatch events. The `sign` responder approves a request by returning a signed request and declines it by returning `null` or `undefined`. Use `host.sign(responder)` to change it between steps. `messages`, `signatureRequests` and `mutations` record what the worker posted. Network requests fail unless you pass a `fetch` stub in `globals`.
+
 ## Write an extension
 
 Start with `examples/listings/index.ts`. Import `definePartnerExtension` from `@prepbusiness/ui-extensions` and pass a setup function. Each worker gets its own closure. Return a function that creates a fresh array of component descriptions from the current state.
@@ -89,6 +150,6 @@ The SDK runs in a worker with an opaque origin and restrictive CSP. Bundle all i
 
 ## SDK development
 
-`npm run build` produces the SDK module, the `jsx-runtime` and `jsx-dev-runtime` entry points and their declarations in `dist/sdk/`. The package is private. Use `npm pack` after building to test the SDK in another project. `npm test` builds the SDK and tests a temporary release without replacing your submission ZIP.
+`npm run build` produces the SDK module, the `jsx-runtime`, `jsx-dev-runtime`, `server` and `testing` entry points, the `conveyr-ext` command and their declarations in `dist/sdk/`. The package is private. Use `npm pack` after building to test the SDK in another project. `npm test` builds the SDK and tests a temporary release without replacing your submission ZIP.
 
 The host owns the shared version 1 schema. From this repository, run `npm run sync:schema -- /path/to/conveyr-ui` to refresh `src/schemaV1.ts` from a reviewed host checkout. Commit the generated snapshot with the SDK so builds stay reproducible. The JSX component types are inferred from the snapshot. If the schema adds an element, `npm run check-types` fails until it is exported from `src/components.ts`. Use `npm run sync:schema -- /path/to/conveyr-ui --check` to verify parity. Deploy the host before releasing an extension that uses new capabilities.

@@ -18,10 +18,12 @@ export interface ReleaseManifest {
     extensions: { target: ReleaseTarget, entry: string }[]
 }
 
-// Default local limits checked before upload. Conveyr validates every release again when it is submitted.
+// Conveyr's release limits, checked before upload. Conveyr validates every release again when it is submitted.
 export const limits = {
+    manifestBytes: 16 * 1024,
     entryBytes: 1024 * 1024,
-    archiveBytes: 5 * 1024 * 1024,
+    totalEntryBytes: 3 * 1024 * 1024,
+    archiveBytes: 1024 * 1024,
 };
 
 export interface PackOptions {
@@ -39,6 +41,7 @@ export interface PackOptions {
     minify?: boolean
     // Overrides the default size limits in bytes.
     maxEntryBytes?: number
+    maxTotalEntryBytes?: number
     maxArchiveBytes?: number
 }
 
@@ -58,8 +61,11 @@ export interface PackResult {
 
 export class ReleaseError extends Error {}
 
-const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
-const entryName = /^[a-zA-Z0-9_-]{1,64}\.js$/;
+// Conveyr accepts numeric x.y.z versions of at most 32 characters.
+const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const entryName = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}\.js$/;
+const manifestKeys = ['version', 'protocol_version', 'extensions'];
+const extensionKeys = ['target', 'entry'];
 const sourceExtensions = ['.ts', '.tsx', '.js'];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -70,8 +76,12 @@ export function validateManifest(value: unknown): ReleaseManifest {
     if (!isRecord(value)) throw new ReleaseError('The manifest must be a JSON object.');
 
     const { version, protocol_version: protocol, extensions } = value;
+    const unknown = Object.keys(value).find(key => !manifestKeys.includes(key));
+    if (unknown !== undefined) throw new ReleaseError(`The manifest has an unsupported key ${unknown}.`);
     if (protocol !== 1) throw new ReleaseError('The manifest protocol_version must be 1.');
-    if (typeof version !== 'string' || !semver.test(version)) throw new ReleaseError('The manifest version must be a semantic version such as 1.0.0.');
+    if (typeof version !== 'string' || version.length > 32 || !semver.test(version)) {
+        throw new ReleaseError('The manifest version must be a numeric x.y.z version such as 1.0.0, at most 32 characters.');
+    }
     if (!Array.isArray(extensions) || !extensions.length) throw new ReleaseError('The manifest must declare at least one extension.');
 
     const seen = new Set<string>();
@@ -79,12 +89,14 @@ export function validateManifest(value: unknown): ReleaseManifest {
         if (!isRecord(extension)) throw new ReleaseError(`Extension ${index + 1} must be an object.`);
 
         const { target, entry } = extension;
+        const unknownKey = Object.keys(extension).find(key => !extensionKeys.includes(key));
+        if (unknownKey !== undefined) throw new ReleaseError(`Extension ${index + 1} has an unsupported key ${unknownKey}.`);
         if (typeof target !== 'string' || !(targets as readonly string[]).includes(target)) {
             throw new ReleaseError(`Extension ${index + 1} has an unknown target. Use one of: ${targets.join(', ')}.`);
         }
         if (seen.has(target)) throw new ReleaseError(`The target ${target} is declared more than once.`);
         if (typeof entry !== 'string' || !entryName.test(entry)) {
-            throw new ReleaseError(`The ${target} entry must be a .js file name at the archive root.`);
+            throw new ReleaseError(`The ${target} entry must be a .js file name at the archive root of at most 120 letters, digits, hyphens or underscores, starting with a letter or digit.`);
         }
 
         seen.add(target);
@@ -115,9 +127,13 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
     const archivePath = join(outDir, options.archive ?? 'extension.zip');
     const sources = options.sources ?? {};
     const maxEntryBytes = options.maxEntryBytes ?? limits.entryBytes;
+    const maxTotalEntryBytes = options.maxTotalEntryBytes ?? limits.totalEntryBytes;
     const maxArchiveBytes = options.maxArchiveBytes ?? limits.archiveBytes;
 
     const manifestBytes = await readFile(manifestPath);
+    if (manifestBytes.byteLength > limits.manifestBytes) {
+        throw new ReleaseError(`manifest.json is ${manifestBytes.byteLength} bytes. The manifest must not exceed ${limits.manifestBytes} bytes.`);
+    }
     let parsed: unknown;
     try {
         parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes));
@@ -135,6 +151,7 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
 
     const archive: Record<string, Uint8Array> = { 'manifest.json': manifestBytes };
     const files: PackedFile[] = [{ name: 'manifest.json', bytes: manifestBytes.byteLength, sha256: sha256(manifestBytes) }];
+    let totalEntryBytes = 0;
     for (const entry of entries) {
         const source = sources[entry] ? resolve(sources[entry]) : findSource(dirname(manifestPath), entry);
         if (!sourceExtensions.some(extension => source.endsWith(extension))) throw new ReleaseError(`The source for ${entry} must be a .ts, .tsx or .js file.`);
@@ -142,6 +159,11 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
         const bytes = await bundleWorker(source, { define: options.define, tsconfig: options.tsconfig, minify: options.minify ?? true });
         if (bytes.byteLength > maxEntryBytes) {
             throw new ReleaseError(`${entry} is ${bytes.byteLength} bytes. Entries must not exceed ${maxEntryBytes} bytes.`);
+        }
+
+        totalEntryBytes += bytes.byteLength;
+        if (totalEntryBytes > maxTotalEntryBytes) {
+            throw new ReleaseError(`The entries total at least ${totalEntryBytes} bytes. Together they must not exceed ${maxTotalEntryBytes} bytes.`);
         }
 
         await writeFile(join(outDir, entry), bytes);

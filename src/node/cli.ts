@@ -15,6 +15,7 @@ Options:
   --define <name=json>       Replace a global identifier with a JSON value. Repeatable.
   --tsconfig <path>          tsconfig.json for the bundler
   --max-entry-bytes <n>      Maximum size of each bundled entry
+  --max-total-bytes <n>      Maximum combined size of the bundled entries
   --max-archive-bytes <n>    Maximum size of the archive
   --no-minify                Keep the bundles readable
   -h, --help                 Show this help`;
@@ -47,6 +48,7 @@ async function main(argv: string[]): Promise<void> {
             'define': { type: 'string', multiple: true },
             'tsconfig': { type: 'string' },
             'max-entry-bytes': { type: 'string' },
+            'max-total-bytes': { type: 'string' },
             'max-archive-bytes': { type: 'string' },
             'no-minify': { type: 'boolean' },
             'help': { type: 'boolean', short: 'h' },
@@ -79,6 +81,7 @@ async function main(argv: string[]): Promise<void> {
         tsconfig: values.tsconfig,
         minify: !values['no-minify'],
         maxEntryBytes: bytes(values['max-entry-bytes'], 'max-entry-bytes'),
+        maxTotalEntryBytes: bytes(values['max-total-bytes'], 'max-total-bytes'),
         maxArchiveBytes: bytes(values['max-archive-bytes'], 'max-archive-bytes'),
     });
 

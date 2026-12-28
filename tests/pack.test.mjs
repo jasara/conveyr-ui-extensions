@@ -7,7 +7,7 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 import { unzipSync } from 'fflate';
 import { createTestHost } from '../dist/sdk/node/testing.js';
-import { pack, ReleaseError, targets, validateManifest } from '../dist/sdk/node/pack.js';
+import { limits, pack, ReleaseError, targets, validateManifest } from '../dist/sdk/node/pack.js';
 
 const run = promisify(execFile);
 const cli = 'dist/sdk/node/cli.js';
@@ -86,15 +86,27 @@ test('the default manifest and output paths are relative to the working director
 });
 
 test('validates the manifest', () => {
-    const valid = { version: '1.0.0-beta.1+build.5', protocol_version: 1, extensions: [{ target: 'app.settings', entry: 'settings.js' }] };
+    const valid = { version: '10.0.12', protocol_version: 1, extensions: [{ target: 'app.settings', entry: 'settings.js' }] };
     assert.equal(validateManifest(valid), valid);
+    const shared = { ...valid, extensions: [{ target: 'dashboard', entry: 'a.js' }, { target: 'orders.index', entry: 'a.js' }] };
+    assert.equal(validateManifest(shared), shared);
+    const longest = { ...valid, version: `${'1'.repeat(15)}.${'2'.repeat(7)}.${'3'.repeat(8)}`, extensions: [{ target: 'dashboard', entry: 'a' + '_'.repeat(119) + '.js' }] };
+    assert.equal(validateManifest(longest), longest);
 
     const invalid = [
         [[], /JSON object/],
         [{ ...valid, protocol_version: 2 }, /protocol_version must be 1/],
         [{ ...valid, protocol_version: undefined }, /protocol_version must be 1/],
-        [{ ...valid, version: '1.0' }, /semantic version/],
-        [{ ...valid, version: '01.0.0' }, /semantic version/],
+        [{ ...valid, version: '1.0' }, /x\.y\.z/],
+        [{ ...valid, version: '01.0.0' }, /x\.y\.z/],
+        [{ ...valid, version: '1.0.0-beta.1' }, /x\.y\.z/],
+        [{ ...valid, version: '1.0.0+build.5' }, /x\.y\.z/],
+        [{ ...valid, version: `${longest.version}4` }, /at most 32/],
+        [{ ...valid, name: 'Listings' }, /unsupported key name/],
+        [{ ...valid, extensions: [{ target: 'dashboard', entry: 'a.js', title: 'A' }] }, /Extension 1 has an unsupported key title/],
+        [{ ...valid, extensions: [{ target: 'dashboard', entry: 'a' + '_'.repeat(120) + '.js' }] }, /archive root/],
+        [{ ...valid, extensions: [{ target: 'dashboard', entry: '_a.js' }] }, /archive root/],
+        [{ ...valid, extensions: [{ target: 'dashboard', entry: 'a.b.js' }] }, /archive root/],
         [{ ...valid, extensions: [] }, /at least one/],
         [{ ...valid, extensions: ['settings.js'] }, /must be an object/],
         [{ ...valid, extensions: [{ target: 'listing.index', entry: 'a.js' }] }, /unknown target/],
@@ -125,7 +137,19 @@ test('enforces entry and archive size limits', async (context) => {
     const entry = files.find(({ name }) => name === 'main.js').bytes;
     await assert.rejects(pack({ ...options, maxEntryBytes: entry - 1 }), /main\.js is \d+ bytes\. Entries must not exceed/);
     await assert.rejects(pack({ ...options, maxArchiveBytes: bytes - 1 }), /extension\.zip is \d+ bytes\. Archives must not exceed/);
-    await pack({ ...options, maxEntryBytes: entry, maxArchiveBytes: bytes });
+    await pack({ ...options, maxEntryBytes: entry, maxTotalEntryBytes: entry, maxArchiveBytes: bytes });
+    assert.deepEqual(limits, { manifestBytes: 16384, entryBytes: 1048576, totalEntryBytes: 3145728, archiveBytes: 1048576 });
+
+    const two = await fixture(context, [{ target: 'dashboard', entry: 'a.js' }, { target: 'orders.index', entry: 'b.js' }], { 'a.js': sources.js, 'b.js': sources.js });
+    const both = { manifest: join(two, 'manifest.json'), outDir: join(two, 'out') };
+    await pack({ ...both, maxTotalEntryBytes: entry * 2 });
+    await assert.rejects(pack({ ...both, maxTotalEntryBytes: entry * 2 - 1 }), /The entries total at least \d+ bytes\. Together they must not exceed/);
+    await assert.rejects(run(process.execPath, [cli, 'pack', '--manifest', both.manifest, '--out', both.outDir, '--max-total-bytes', String(entry)]), /Together they must not exceed/);
+
+    const large = await fixture(context, [{ target: 'dashboard', entry: 'main.js' }], { 'main.js': sources.js });
+    const manifest = join(large, 'manifest.json');
+    await writeFile(manifest, JSON.stringify({ version: '1.2.3', protocol_version: 1, extensions: [{ target: 'dashboard', entry: 'main.js' }] }).padEnd(16385, ' '));
+    await assert.rejects(pack({ manifest, outDir: join(large, 'out') }), /manifest\.json is 16385 bytes\. The manifest must not exceed 16384 bytes/);
 
     await assert.rejects(run(process.execPath, [cli, 'pack', '--manifest', options.manifest, '--out', options.outDir, '--max-archive-bytes', String(bytes - 1)]), ({ code, stderr }) => {
         assert.equal(code, 1);

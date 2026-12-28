@@ -23,19 +23,21 @@ export class SignatureVerificationError extends Error {
     }
 }
 
-export type SignedId = string | number;
+export type SignedAccountType = 'merchant' | 'service_provider';
 
-// The JSON body Conveyr signs. The partner payload is nested under payload.
+// The compact JSON body Conveyr signs. IDs are UUID strings and the partner payload is nested under payload.
 export interface SignedEnvelope<Payload extends Record<string, unknown> = Record<string, unknown>> {
     version: 1
-    app_id: SignedId
+    app_id: string
+    grant_id: string
+    user_id: string
+    account_type: SignedAccountType
+    account_id: string
     method: string
     url: string
-    grant_id: SignedId
-    user_id: SignedId
-    account_type: string
-    account_id: SignedId
-    issued_at: string | number
+    // Unix seconds.
+    issued_at: number
+    // At least 32 lowercase hex characters.
     nonce: string
     payload: Payload
 }
@@ -53,7 +55,7 @@ export interface VerifySignedRequestOptions {
     // The app signing key. It is used as ASCII text.
     key: string
     // The app ID the key belongs to.
-    appId: SignedId
+    appId: string
     // The absolute URL the partner serves, e.g. https://api.partner.example/v1/settings/update.
     url: string
     // Defaults to POST.
@@ -68,29 +70,22 @@ export interface VerifySignedRequestOptions {
     now?: () => number
 }
 
-const fields = ['version', 'app_id', 'method', 'url', 'grant_id', 'user_id', 'account_type', 'account_id', 'issued_at', 'nonce', 'payload'] as const;
+const fields = ['version', 'app_id', 'grant_id', 'user_id', 'account_type', 'account_id', 'method', 'url', 'issued_at', 'nonce', 'payload'] as const;
+const accountTypes: readonly string[] = ['merchant', 'service_provider'] satisfies SignedAccountType[];
 const header = /^v1=([0-9a-f]{64})$/;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const nonce = /^[0-9a-f]{32,}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isId(value: unknown): value is SignedId {
-    return (typeof value === 'string' && value.length > 0) || (Number.isSafeInteger(value) && (value as number) > 0);
+function isId(value: unknown): value is string {
+    return typeof value === 'string' && uuid.test(value);
 }
 
 function isText(value: unknown): value is string {
     return typeof value === 'string' && value.length > 0;
-}
-
-// issued_at is Unix seconds or an ISO 8601 timestamp with a time zone.
-function parseIssuedAt(value: unknown): Date | undefined {
-    if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? new Date(value * 1000) : undefined;
-    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(value)) return undefined;
-
-    const date = new Date(value);
-
-    return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
 function fail(code: SignatureVerificationCode, message: string): never {
@@ -98,12 +93,13 @@ function fail(code: SignatureVerificationCode, message: string): never {
 }
 
 // Verifies a request a worker forwarded with fetchConveyrSignature. Resolves with the signed envelope or rejects with SignatureVerificationError.
+// The caller still checks the signed user, account and grant against its own identity links and authorizes the action.
 export async function verifySignedRequest<Payload extends Record<string, unknown> = Record<string, unknown>>(
     options: VerifySignedRequestOptions,
 ): Promise<VerifiedSignedRequest<Payload>> {
     const { body, signature, key, appId, url, method = 'POST', consumeNonce, maxAge = 60, clockSkew = 5, now = Date.now } = options;
     if (!isText(key) || !/^[\x20-\x7e]+$/.test(key)) throw new TypeError('The signing key must be printable ASCII text.');
-    if (!isId(appId)) throw new TypeError('appId must be the app ID the key belongs to.');
+    if (!isId(appId)) throw new TypeError('appId must be the UUID of the app the key belongs to.');
     if (typeof consumeNonce !== 'function') throw new TypeError('consumeNonce is required to prevent replays.');
     if (!(maxAge > 0) || !(clockSkew >= 0)) throw new TypeError('maxAge must be positive and clockSkew must not be negative.');
 
@@ -132,15 +128,21 @@ export async function verifySignedRequest<Payload extends Record<string, unknown
     for (const name of ['app_id', 'grant_id', 'user_id', 'account_id'] as const) {
         if (!isId(envelope[name])) fail('invalid_envelope', `The signed body must include ${name}.`);
     }
-    for (const name of ['method', 'url', 'account_type', 'nonce'] as const) {
+    for (const name of ['method', 'url'] as const) {
         if (!isText(envelope[name])) fail('invalid_envelope', `The signed body must include ${name}.`);
     }
+    if (typeof envelope.account_type !== 'string' || !accountTypes.includes(envelope.account_type)) {
+        fail('invalid_envelope', 'The signed body must include account_type as merchant or service_provider.');
+    }
+    if (typeof envelope.nonce !== 'string' || !nonce.test(envelope.nonce)) fail('invalid_envelope', 'The signed body must include nonce as at least 32 lowercase hex characters.');
     if (!isRecord(envelope.payload)) fail('invalid_envelope', 'The signed body must include a payload object.');
-    const issuedAt = parseIssuedAt(envelope.issued_at);
-    if (!issuedAt) fail('invalid_envelope', 'The signed body must include issued_at as Unix seconds or an ISO 8601 timestamp.');
+    if (!Number.isSafeInteger(envelope.issued_at) || (envelope.issued_at as number) <= 0) {
+        fail('invalid_envelope', 'The signed body must include issued_at as whole Unix seconds.');
+    }
+    const issuedAt = new Date((envelope.issued_at as number) * 1000);
 
     // 5. Match the app, method and URL this server expects.
-    if (String(envelope.app_id) !== String(appId)) fail('app_mismatch', 'The request was signed for another app.');
+    if ((envelope.app_id as string).toLowerCase() !== appId.toLowerCase()) fail('app_mismatch', 'The request was signed for another app.');
     if (envelope.method !== method.toUpperCase()) fail('method_mismatch', `The request was signed for ${String(envelope.method)}, not ${method.toUpperCase()}.`);
     if (envelope.url !== url) fail('url_mismatch', 'The request was signed for another URL.');
 

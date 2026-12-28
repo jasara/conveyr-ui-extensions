@@ -6,17 +6,20 @@ import { SignatureVerificationError, verifySignedRequest } from '../dist/sdk/nod
 const key = 'k'.repeat(32) + 'K'.repeat(32);
 const url = 'https://api.partner.example/v1/settings/update';
 const now = Date.parse('2026-01-01T00:00:30Z');
+const appId = '0196a4a8-0000-7000-8000-000000000001';
+const issuedAt = Date.parse('2026-01-01T00:00:00Z') / 1000;
+// Keys in the order Conveyr signs them.
 const envelope = {
     version: 1,
-    app_id: 12,
+    app_id: appId,
+    grant_id: '0196a4a8-0000-7000-8000-000000000002',
+    user_id: '0196a4a8-0000-7000-8000-000000000003',
+    account_type: 'merchant',
+    account_id: '0196a4a8-0000-7000-8000-000000000004',
     method: 'POST',
     url,
-    grant_id: 34,
-    user_id: 56,
-    account_type: 'merchant',
-    account_id: 78,
-    issued_at: '2026-01-01T00:00:00Z',
-    nonce: 'b3f1c1d2-5e7a-4b8f-9f2a-0c9d8e7f6a5b',
+    issued_at: issuedAt,
+    nonce: '00112233445566778899aabbccddeeff',
     payload: { packingInstructions: 'Use paper ✓' },
 };
 
@@ -30,7 +33,7 @@ function request(changes = {}, overrides = {}) {
         body,
         signature: sign(body),
         key,
-        appId: 12,
+        appId,
         url,
         now: () => now,
         consumeNonce: nonce => !used.has(nonce) && Boolean(used.add(nonce)),
@@ -52,23 +55,25 @@ test('accepts a valid request and returns the signed envelope', async () => {
     const verified = await verifySignedRequest(options);
 
     assert.deepEqual(verified.payload, envelope.payload);
-    assert.equal(verified.grant_id, 34);
+    assert.equal(verified.grant_id, envelope.grant_id);
     assert.equal(verified.account_type, 'merchant');
+    assert.equal(verified.issued_at, issuedAt);
     assert.equal(verified.issuedAt.toISOString(), '2026-01-01T00:00:00.000Z');
 
     const bytes = await verifySignedRequest({ ...request(), body: new TextEncoder().encode(options.body) });
     assert.equal(bytes.nonce, envelope.nonce);
 });
 
-test('accepts Unix seconds, string IDs and an async nonce store', async () => {
+test('accepts service providers, longer nonces and an async nonce store', async () => {
     const seen = [];
+    const nonce = 'ab'.repeat(32);
     const verified = await verifySignedRequest(request(
-        { issued_at: now / 1000 - 10, app_id: 'app_12', grant_id: 'g' },
-        { appId: 'app_12', consumeNonce: async (nonce, signed) => (seen.push([nonce, signed.grant_id]), true) },
+        { account_type: 'service_provider', nonce },
+        { appId: appId.toUpperCase(), consumeNonce: async (value, signed) => (seen.push([value, signed.grant_id]), true) },
     ));
 
-    assert.equal(verified.app_id, 'app_12');
-    assert.deepEqual(seen, [[envelope.nonce, 'g']]);
+    assert.equal(verified.account_type, 'service_provider');
+    assert.deepEqual(seen, [[nonce, envelope.grant_id]]);
 });
 
 test('rejects malformed signature headers', async () => {
@@ -104,13 +109,20 @@ test('rejects unsupported versions and missing or invalid fields', async () => {
     for (const field of ['app_id', 'method', 'url', 'grant_id', 'user_id', 'account_type', 'account_id', 'issued_at', 'nonce', 'payload']) {
         await rejects(request({ [field]: undefined }), 'invalid_envelope');
     }
-    for (const [field, value] of [['user_id', 0], ['account_id', 1.5], ['nonce', ''], ['payload', []], ['issued_at', '2026-01-01'], ['issued_at', 'yesterday'], ['method', 1]]) {
+    for (const [field, value] of [
+        ['user_id', 56], ['account_id', 'acct_1'], ['grant_id', ''], ['app_id', appId.slice(1)],
+        ['account_type', 'admin'], ['account_type', 'Merchant'],
+        ['nonce', ''], ['nonce', 'b3f1c1d2-5e7a-4b8f-9f2a-0c9d8e7f6a5b'], ['nonce', 'AB'.repeat(16)], ['nonce', 'ab'.repeat(15)],
+        ['payload', []], ['payload', null],
+        ['issued_at', '2026-01-01T00:00:00Z'], ['issued_at', String(issuedAt)], ['issued_at', issuedAt + 0.5], ['issued_at', 0],
+        ['method', 1],
+    ]) {
         await rejects(request({ [field]: value }), 'invalid_envelope');
     }
 });
 
 test('rejects a mismatched app, method or URL', async () => {
-    await rejects(request({}, { appId: 13 }), 'app_mismatch');
+    await rejects(request({}, { appId: '0196a4a8-0000-7000-8000-000000000009' }), 'app_mismatch');
     await rejects(request({ method: 'PUT' }), 'method_mismatch');
     await rejects(request({}, { method: 'DELETE' }), 'method_mismatch');
     await rejects(request({}, { url: url + '/' }), 'url_mismatch');
@@ -118,15 +130,14 @@ test('rejects a mismatched app, method or URL', async () => {
 });
 
 test('enforces the lifetime and clock skew', async () => {
-    await verifySignedRequest(request({ issued_at: '2025-12-31T19:00:30-05:00' }));
     await verifySignedRequest(request({}, { now: () => now + 30_000 }));
     await rejects(request({}, { now: () => now + 30_001 }), 'expired');
     await rejects(request({}, { now: () => now + 120_000, maxAge: 120 }), 'expired');
     await verifySignedRequest(request({}, { now: () => now + 90_000, maxAge: 120 }));
 
-    await verifySignedRequest(request({ issued_at: '2026-01-01T00:00:35Z' }));
-    await rejects(request({ issued_at: '2026-01-01T00:00:36Z' }), 'issued_in_future');
-    await verifySignedRequest(request({ issued_at: '2026-01-01T00:00:36Z' }, { clockSkew: 10 }));
+    await verifySignedRequest(request({ issued_at: issuedAt + 35 }));
+    await rejects(request({ issued_at: issuedAt + 36 }), 'issued_in_future');
+    await verifySignedRequest(request({ issued_at: issuedAt + 36 }, { clockSkew: 10 }));
 });
 
 test('accepts each nonce once', async () => {
@@ -147,4 +158,5 @@ test('rejects invalid configuration', async () => {
     await assert.rejects(verifySignedRequest(request({}, { key: 'clé' })), TypeError);
     await assert.rejects(verifySignedRequest(request({}, { consumeNonce: undefined })), TypeError);
     await assert.rejects(verifySignedRequest(request({}, { appId: undefined })), TypeError);
+    await assert.rejects(verifySignedRequest(request({}, { appId: 12 })), TypeError);
 });

@@ -48,7 +48,7 @@ try {
         key: process.env.CONVEYR_SIGNING_KEY!,
         appId: process.env.CONVEYR_APP_ID!,
         url: 'https://api.partner.example/v1/settings/update',
-        // Return true the first time a nonce is seen. Keep each nonce for at least maxAge.
+        // Return true the first time a nonce is seen. Keep each nonce for longer than maxAge + clockSkew (65 seconds by default).
         consumeNonce: nonce => redis.set(`conveyr:nonce:${nonce}`, '1', { NX: true, EX: 120 }).then(Boolean),
     });
     // signed.user_id, signed.account_type, signed.account_id, signed.grant_id and signed.payload are now trusted.

@@ -60,7 +60,7 @@ export interface VerifySignedRequestOptions {
     url: string
     // Defaults to POST.
     method?: string
-    // Records a nonce and returns false if it was already used. Share the store across servers and keep entries for at least maxAge.
+    // Records a nonce and returns false if it was already used. Share the store across servers and keep entries for longer than maxAge + clockSkew, the longest a nonce stays valid.
     consumeNonce: (nonce: string, request: VerifiedSignedRequest) => boolean | Promise<boolean>
     // Maximum age in seconds. Defaults to 60.
     maxAge?: number

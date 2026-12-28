@@ -129,6 +129,29 @@ test('rejects missing, ambiguous and unknown sources', async (context) => {
     await assert.rejects(pack({ manifest: join(ambiguous, 'manifest.json'), outDir: join(ambiguous, 'out') }), /Several sources match main\.js/);
 });
 
+test('refuses outputs that would overwrite the manifest or a source', async (context) => {
+    const directory = await fixture(context, [{ target: 'dashboard', entry: 'main.js' }], { 'main.js': sources.js });
+    const manifest = join(directory, 'manifest.json');
+    const before = await readFile(join(directory, 'main.js'), 'utf8');
+
+    await assert.rejects(pack({ manifest, outDir: directory }), /would overwrite .*main\.js/);
+    await assert.rejects(pack({ manifest, outDir: join(directory, 'out'), archive: '../manifest.json' }), /archive name \.\.\/manifest\.json/);
+    await assert.rejects(pack({ manifest, outDir: join(directory, 'out'), archive: 'main.js' }), /archive name main\.js/);
+    await assert.rejects(pack({ manifest, outDir: join(directory, 'src'), sources: { 'main.js': join(directory, 'src', 'main.js') } }), /would overwrite/);
+    await assert.rejects(pack({ manifest, outDir: directory, archive: 'manifest.json', sources: { 'main.js': join(directory, 'main.js') } }), /would overwrite/);
+
+    assert.equal(await readFile(join(directory, 'main.js'), 'utf8'), before);
+    assert.equal(JSON.parse(await readFile(manifest, 'utf8')).version, '1.2.3');
+});
+
+test('packs in time zones west of UTC', async (context) => {
+    const directory = await fixture(context, [{ target: 'dashboard', entry: 'main.js' }], { 'src/main.js': sources.js });
+    const out = join(directory, 'out');
+    await run(process.execPath, [cli, 'pack', '--manifest', join(directory, 'manifest.json'), '--out', out, '--source', `main.js=${join(directory, 'src/main.js')}`], { env: { ...process.env, TZ: 'America/New_York' } });
+
+    assert.deepEqual(Object.keys(unzipSync(await readFile(join(out, 'extension.zip')))).sort(), ['main.js', 'manifest.json']);
+});
+
 test('enforces entry and archive size limits', async (context) => {
     const directory = await fixture(context, [{ target: 'dashboard', entry: 'main.js' }], { 'main.js': sources.js });
     const options = { manifest: join(directory, 'manifest.json'), outDir: join(directory, 'out') };

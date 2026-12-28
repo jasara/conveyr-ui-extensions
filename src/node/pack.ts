@@ -124,7 +124,8 @@ const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes)
 export async function pack(options: PackOptions = {}): Promise<PackResult> {
     const manifestPath = resolve(options.manifest ?? 'manifest.json');
     const outDir = resolve(options.outDir ?? 'dist');
-    const archivePath = join(outDir, options.archive ?? 'extension.zip');
+    const archiveName = options.archive ?? 'extension.zip';
+    const archivePath = join(outDir, archiveName);
     const sources = options.sources ?? {};
     const maxEntryBytes = options.maxEntryBytes ?? limits.entryBytes;
     const maxTotalEntryBytes = options.maxTotalEntryBytes ?? limits.totalEntryBytes;
@@ -147,13 +148,25 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
         if (!entries.includes(name)) throw new ReleaseError(`The manifest has no entry named ${name}.`);
     }
 
+    if (basename(archiveName) !== archiveName || archiveName === '.' || archiveName === '..' || entries.includes(archiveName)) {
+        throw new ReleaseError(`The archive name ${archiveName} must be a file name in the output directory that is not also an entry.`);
+    }
+
+    // Resolve every source first so no output path can overwrite the manifest or a source.
+    const resolved = entries.map(entry => sources[entry] ? resolve(sources[entry]) : findSource(dirname(manifestPath), entry));
+    for (const output of [...entries.map(entry => join(outDir, entry)), archivePath]) {
+        if (output === manifestPath || resolved.includes(output)) {
+            throw new ReleaseError(`Packing would overwrite ${output}. Choose another output directory or archive name.`);
+        }
+    }
+
     await mkdir(outDir, { recursive: true });
 
     const archive: Record<string, Uint8Array> = { 'manifest.json': manifestBytes };
     const files: PackedFile[] = [{ name: 'manifest.json', bytes: manifestBytes.byteLength, sha256: sha256(manifestBytes) }];
     let totalEntryBytes = 0;
-    for (const entry of entries) {
-        const source = sources[entry] ? resolve(sources[entry]) : findSource(dirname(manifestPath), entry);
+    for (const [index, entry] of entries.entries()) {
+        const source = resolved[index]!;
         if (!sourceExtensions.some(extension => source.endsWith(extension))) throw new ReleaseError(`The source for ${entry} must be a .ts, .tsx or .js file.`);
 
         const bytes = await bundleWorker(source, { define: options.define, tsconfig: options.tsconfig, minify: options.minify ?? true });
@@ -171,7 +184,8 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
         files.push({ name: entry, bytes: bytes.byteLength, sha256: sha256(bytes), source });
     }
 
-    const zip = zipSync(archive, { mtime: new Date('1980-01-01T00:00:00Z') });
+    // ZIP times are local, so use local midnight to stay inside the ZIP date range in every time zone.
+    const zip = zipSync(archive, { mtime: new Date(1980, 0, 1) });
     if (zip.byteLength > maxArchiveBytes) {
         throw new ReleaseError(`${basename(archivePath)} is ${zip.byteLength} bytes. Archives must not exceed ${maxArchiveBytes} bytes.`);
     }

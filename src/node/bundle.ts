@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { build, type BuildOptions } from 'esbuild';
 
 export interface BundleOptions {
@@ -27,13 +28,26 @@ function workerOptions({ define, tsconfig, minify = false }: BundleOptions): Bui
     };
 }
 
-export async function bundleWorker(source: WorkerSource, options: BundleOptions = {}): Promise<Uint8Array> {
+export interface BundledWorker {
+    contents: Uint8Array
+    // Absolute paths of every file esbuild read to build the worker.
+    inputs: string[]
+}
+
+export async function bundleWorkerFiles(source: WorkerSource, options: BundleOptions = {}): Promise<BundledWorker> {
     const input: BuildOptions = typeof source === 'string'
         ? { entryPoints: [source] }
         : { stdin: { contents: source.contents, resolveDir: source.resolveDir ?? process.cwd(), loader: source.loader ?? 'tsx', sourcefile: 'worker.tsx' } };
-    const { outputFiles = [] } = await build({ ...workerOptions(options), ...input, outdir: 'out' });
+    const { outputFiles = [], metafile } = await build({ ...workerOptions(options), ...input, outdir: 'out', metafile: true });
     const [output] = outputFiles;
     if (!output || outputFiles.length !== 1) throw new Error('The worker must bundle into a single file.');
 
-    return output.contents;
+    // Metafile inputs are relative to the working directory; namespaced inputs such as <stdin> are not files.
+    const inputs = Object.keys(metafile?.inputs ?? {}).filter(path => !/^[\w-]{2,}:/.test(path) && path !== '<stdin>').map(path => resolve(path));
+
+    return { contents: output.contents, inputs };
+}
+
+export async function bundleWorker(source: WorkerSource, options: BundleOptions = {}): Promise<Uint8Array> {
+    return (await bundleWorkerFiles(source, options)).contents;
 }

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { unzipSync } from 'fflate';
@@ -137,10 +137,45 @@ test('refuses outputs that would overwrite the manifest or a source', async (con
     await assert.rejects(pack({ manifest, outDir: directory }), /would overwrite .*main\.js/);
     await assert.rejects(pack({ manifest, outDir: join(directory, 'out'), archive: '../manifest.json' }), /archive name \.\.\/manifest\.json/);
     await assert.rejects(pack({ manifest, outDir: join(directory, 'out'), archive: 'main.js' }), /archive name main\.js/);
-    await assert.rejects(pack({ manifest, outDir: join(directory, 'src'), sources: { 'main.js': join(directory, 'src', 'main.js') } }), /would overwrite/);
     await assert.rejects(pack({ manifest, outDir: directory, archive: 'manifest.json', sources: { 'main.js': join(directory, 'main.js') } }), /would overwrite/);
 
     assert.equal(await readFile(join(directory, 'main.js'), 'utf8'), before);
+    assert.equal(JSON.parse(await readFile(manifest, 'utf8')).version, '1.2.3');
+});
+
+test('refuses outputs that name an input or another output through another path', async (context) => {
+    const helper = `export const title = 'Helper';`;
+    const main = `import { Alert, definePartnerExtension } from '@prepbusiness/ui-extensions';
+import { title } from './helper.js';
+definePartnerExtension(() => () => [Alert({ id: 'alert', title, description: 'Main', tone: 'info' })]);`;
+    const directory = await fixture(context, [{ target: 'dashboard', entry: 'main.js' }], { 'src/entry.js': main, 'src/helper.js': helper });
+    const manifest = join(directory, 'manifest.json');
+    const source = join(directory, 'src', 'entry.js');
+    const options = { manifest, sources: { 'main.js': source } };
+
+    // The archive would replace a module the entry imports.
+    await assert.rejects(pack({ ...options, outDir: join(directory, 'src'), archive: 'helper.js' }), /would overwrite .*helper\.js/);
+
+    // A symlinked output resolves to the entry source or the manifest.
+    const linked = join(directory, 'linked');
+    await mkdir(linked);
+    await symlink(resolve(source), join(linked, 'main.js'));
+    await assert.rejects(pack({ ...options, outDir: linked }), /would overwrite .*main\.js/);
+
+    const aliased = join(directory, 'aliased');
+    await mkdir(aliased);
+    await symlink(resolve(manifest), join(aliased, 'extension.zip'));
+    await assert.rejects(pack({ ...options, outDir: aliased }), /would overwrite .*extension\.zip/);
+
+    // The archive names the emitted entry, as MAIN.JS does main.js on a case-insensitive file system.
+    const alias = join(directory, 'alias');
+    await mkdir(alias);
+    await symlink('main.js', join(alias, 'MAIN.JS'));
+    await assert.rejects(pack({ ...options, outDir: alias, archive: 'MAIN.JS' }), /would overwrite .*MAIN\.JS/);
+    assert.match(await readFile(join(alias, 'main.js'), 'utf8'), /Helper/);
+
+    assert.equal(await readFile(source, 'utf8'), main);
+    assert.equal(await readFile(join(directory, 'src', 'helper.js'), 'utf8'), helper);
     assert.equal(JSON.parse(await readFile(manifest, 'utf8')).version, '1.2.3');
 });
 

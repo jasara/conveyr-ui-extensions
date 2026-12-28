@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { zipSync } from 'fflate';
-import { bundleWorker } from './bundle.js';
+import { bundleWorkerFiles } from './bundle.js';
 
 export const targets = [
     'dashboard', 'listing.details', 'order.details', 'inventory.details', 'inbound_shipment.details',
@@ -121,6 +121,17 @@ function findSource(directory: string, entry: string): string {
 
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
+// Identifies the file a path names, so symlinks, hard links and case-insensitive names compare equal.
+async function fileId(path: string): Promise<string | undefined> {
+    try {
+        const { dev, ino } = await stat(path, { bigint: true });
+        return `${dev}:${ino}`;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+    }
+}
+
 export async function pack(options: PackOptions = {}): Promise<PackResult> {
     const manifestPath = resolve(options.manifest ?? 'manifest.json');
     const outDir = resolve(options.outDir ?? 'dist');
@@ -152,36 +163,35 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
         throw new ReleaseError(`The archive name ${archiveName} must be a file name in the output directory that is not also an entry.`);
     }
 
-    // Resolve every source first so no output path can overwrite the manifest or a source.
     const resolved = entries.map(entry => sources[entry] ? resolve(sources[entry]) : findSource(dirname(manifestPath), entry));
-    for (const output of [...entries.map(entry => join(outDir, entry)), archivePath]) {
-        if (output === manifestPath || resolved.includes(output)) {
-            throw new ReleaseError(`Packing would overwrite ${output}. Choose another output directory or archive name.`);
-        }
-    }
 
-    await mkdir(outDir, { recursive: true });
-
-    const archive: Record<string, Uint8Array> = { 'manifest.json': manifestBytes };
-    const files: PackedFile[] = [{ name: 'manifest.json', bytes: manifestBytes.byteLength, sha256: sha256(manifestBytes) }];
+    // Bundle every entry before writing anything, so the outputs can be checked against every file the build read.
+    const bundles: Uint8Array[] = [];
+    const inputs = new Set([manifestPath]);
     let totalEntryBytes = 0;
     for (const [index, entry] of entries.entries()) {
         const source = resolved[index]!;
         if (!sourceExtensions.some(extension => source.endsWith(extension))) throw new ReleaseError(`The source for ${entry} must be a .ts, .tsx or .js file.`);
 
-        const bytes = await bundleWorker(source, { define: options.define, tsconfig: options.tsconfig, minify: options.minify ?? true });
-        if (bytes.byteLength > maxEntryBytes) {
-            throw new ReleaseError(`${entry} is ${bytes.byteLength} bytes. Entries must not exceed ${maxEntryBytes} bytes.`);
+        const { contents, inputs: read } = await bundleWorkerFiles(source, { define: options.define, tsconfig: options.tsconfig, minify: options.minify ?? true });
+        if (contents.byteLength > maxEntryBytes) {
+            throw new ReleaseError(`${entry} is ${contents.byteLength} bytes. Entries must not exceed ${maxEntryBytes} bytes.`);
         }
 
-        totalEntryBytes += bytes.byteLength;
+        totalEntryBytes += contents.byteLength;
         if (totalEntryBytes > maxTotalEntryBytes) {
             throw new ReleaseError(`The entries total at least ${totalEntryBytes} bytes. Together they must not exceed ${maxTotalEntryBytes} bytes.`);
         }
 
-        await writeFile(join(outDir, entry), bytes);
-        archive[entry] = bytes;
-        files.push({ name: entry, bytes: bytes.byteLength, sha256: sha256(bytes), source });
+        bundles.push(contents);
+        for (const path of [source, ...read]) inputs.add(path);
+    }
+
+    const archive: Record<string, Uint8Array> = { 'manifest.json': manifestBytes };
+    const files: PackedFile[] = [{ name: 'manifest.json', bytes: manifestBytes.byteLength, sha256: sha256(manifestBytes) }];
+    for (const [index, entry] of entries.entries()) {
+        archive[entry] = bundles[index]!;
+        files.push({ name: entry, bytes: bundles[index]!.byteLength, sha256: sha256(bundles[index]!), source: resolved[index]! });
     }
 
     // ZIP times are local, so use local midnight to stay inside the ZIP date range in every time zone.
@@ -190,7 +200,30 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
         throw new ReleaseError(`${basename(archivePath)} is ${zip.byteLength} bytes. Archives must not exceed ${maxArchiveBytes} bytes.`);
     }
 
-    await writeFile(archivePath, zip);
+    // Compare files rather than path strings, so no output can replace an input or another output through a symlink,
+    // hard link or case-insensitive name.
+    const outputs: [string, Uint8Array][] = [...entries.map((entry, index): [string, Uint8Array] => [join(outDir, entry), bundles[index]!]), [archivePath, zip]];
+    const protectedIds = new Set<string>();
+    for (const path of inputs) {
+        const id = await fileId(path);
+        if (id) protectedIds.add(id);
+    }
+    const overwrites = async (path: string, written: Set<string>): Promise<boolean> => {
+        const id = await fileId(path);
+        return id !== undefined && (protectedIds.has(id) || written.has(id));
+    };
+    for (const [path] of outputs) {
+        if (await overwrites(path, new Set())) throw new ReleaseError(`Packing would overwrite ${path}. Choose another output directory or archive name.`);
+    }
+
+    await mkdir(outDir, { recursive: true });
+
+    const written = new Set<string>();
+    for (const [path, bytes] of outputs) {
+        if (await overwrites(path, written)) throw new ReleaseError(`Packing would overwrite ${path}. Choose another output directory or archive name.`);
+        await writeFile(path, bytes);
+        written.add((await fileId(path))!);
+    }
 
     return { archive: archivePath, files, bytes: zip.byteLength, sha256: sha256(zip) };
 }

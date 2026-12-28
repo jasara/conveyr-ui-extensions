@@ -30,7 +30,7 @@ function workerOptions({ define, tsconfig, minify = false }: BundleOptions): Bui
 
 export interface BundledWorker {
     contents: Uint8Array
-    // Absolute paths of every file esbuild read to build the worker.
+    // Absolute paths of every input esbuild read to build the worker. Namespaced inputs, such as <stdin>, name no file.
     inputs: string[]
 }
 
@@ -42,8 +42,9 @@ export async function bundleWorkerFiles(source: WorkerSource, options: BundleOpt
     const [output] = outputFiles;
     if (!output || outputFiles.length !== 1) throw new Error('The worker must bundle into a single file.');
 
-    // Metafile inputs are relative to the working directory; namespaced inputs such as <stdin> are not files.
-    const inputs = Object.keys(metafile?.inputs ?? {}).filter(path => !/^[\w-]{2,}:/.test(path) && path !== '<stdin>').map(path => resolve(path));
+    // Metafile inputs are relative to the working directory. Namespaced inputs such as <stdin> resolve to paths that
+    // name no file, so they are kept rather than filtered by name, which would also drop a file such as ui:helper.js.
+    const inputs = Object.keys(metafile?.inputs ?? {}).map(path => resolve(path));
 
     return { contents: output.contents, inputs };
 }

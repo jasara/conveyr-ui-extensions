@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
@@ -136,8 +136,10 @@ test('refuses outputs that would overwrite the manifest or a source', async (con
 
     await assert.rejects(pack({ manifest, outDir: directory }), /would overwrite .*main\.js/);
     await assert.rejects(pack({ manifest, outDir: join(directory, 'out'), archive: '../manifest.json' }), /archive name \.\.\/manifest\.json/);
-    await assert.rejects(pack({ manifest, outDir: join(directory, 'out'), archive: 'main.js' }), /archive name main\.js/);
-    await assert.rejects(pack({ manifest, outDir: directory, archive: 'manifest.json', sources: { 'main.js': join(directory, 'main.js') } }), /would overwrite/);
+    await assert.rejects(pack({ manifest, outDir: join(directory, 'out'), archive: 'main.js' }), /archive name main\.js must be a \.zip/);
+    await assert.rejects(pack({ manifest, outDir: directory, archive: 'manifest.json', sources: { 'main.js': join(directory, 'main.js') } }), /archive name manifest\.json/);
+    await assert.rejects(pack({ manifest, outDir: directory, archive: 'tsconfig.json', sources: { 'main.js': join(directory, 'main.js') } }), /archive name tsconfig\.json/);
+    await assert.rejects(pack({ manifest, outDir: join(directory, 'out'), archive: '.zip' }), /archive name \.zip/);
 
     assert.equal(await readFile(join(directory, 'main.js'), 'utf8'), before);
     assert.equal(JSON.parse(await readFile(manifest, 'utf8')).version, '1.2.3');
@@ -153,8 +155,19 @@ definePartnerExtension(() => () => [Alert({ id: 'alert', title, description: 'Ma
     const source = join(directory, 'src', 'entry.js');
     const options = { manifest, sources: { 'main.js': source } };
 
-    // The archive would replace a module the entry imports.
-    await assert.rejects(pack({ ...options, outDir: join(directory, 'src'), archive: 'helper.js' }), /would overwrite .*helper\.js/);
+    // An entry output would replace a module the entry imports.
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify({ version: '1.2.3', protocol_version: 1, extensions: [{ target: 'dashboard', entry: 'helper.js' }] }));
+    await assert.rejects(pack({ manifest, outDir: join(directory, 'src'), sources: { 'helper.js': source } }), /would overwrite .*helper\.js/);
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify({ version: '1.2.3', protocol_version: 1, extensions: [{ target: 'dashboard', entry: 'main.js' }] }));
+
+    // A tsconfig.json passed to the bundler is protected although esbuild's metafile omits it.
+    const config = join(directory, 'config');
+    await mkdir(config);
+    const settings = JSON.stringify({ extends: resolve('tsconfig.json') });
+    await writeFile(join(config, 'tsconfig.json'), settings);
+    await symlink(resolve(config, 'tsconfig.json'), join(config, 'main.js'));
+    await assert.rejects(pack({ ...options, outDir: config, tsconfig: join(config, 'tsconfig.json') }), /would overwrite .*main\.js/);
+    assert.equal(await readFile(join(config, 'tsconfig.json'), 'utf8'), settings);
 
     // A symlinked output resolves to the entry source or the manifest.
     const linked = join(directory, 'linked');
@@ -167,16 +180,47 @@ definePartnerExtension(() => () => [Alert({ id: 'alert', title, description: 'Ma
     await symlink(resolve(manifest), join(aliased, 'extension.zip'));
     await assert.rejects(pack({ ...options, outDir: aliased }), /would overwrite .*extension\.zip/);
 
-    // The archive names the emitted entry, as MAIN.JS does main.js on a case-insensitive file system.
-    const alias = join(directory, 'alias');
+    // One output names another emitted output, as A.js does a.js on a case-insensitive file system.
+    const two = await fixture(context, [{ target: 'dashboard', entry: 'a.js' }, { target: 'orders.index', entry: 'b.js' }], { 'a.js': sources.js, 'b.js': sources.js });
+    const alias = join(two, 'alias');
     await mkdir(alias);
-    await symlink('main.js', join(alias, 'MAIN.JS'));
-    await assert.rejects(pack({ ...options, outDir: alias, archive: 'MAIN.JS' }), /would overwrite .*MAIN\.JS/);
-    assert.match(await readFile(join(alias, 'main.js'), 'utf8'), /Helper/);
+    await symlink('a.js', join(alias, 'b.js'));
+    await assert.rejects(pack({ manifest: join(two, 'manifest.json'), outDir: alias }), /would overwrite .*b\.js/);
+    assert.match(await readFile(join(alias, 'a.js'), 'utf8'), /Plain/);
 
     assert.equal(await readFile(source, 'utf8'), main);
     assert.equal(await readFile(join(directory, 'src', 'helper.js'), 'utf8'), helper);
     assert.equal(JSON.parse(await readFile(manifest, 'utf8')).version, '1.2.3');
+});
+
+test('replaces a symlinked output rather than writing through it', async (context) => {
+    const directory = await fixture(context, [{ target: 'dashboard', entry: 'main.js' }], { 'main.js': sources.js });
+    const options = { manifest: join(directory, 'manifest.json'), outDir: join(directory, 'out') };
+    const { sha256: digest } = await pack(options);
+
+    // A worker destination that links to the existing archive must not destroy it.
+    await rm(join(options.outDir, 'main.js'));
+    await symlink('extension.zip', join(options.outDir, 'main.js'));
+    await pack(options);
+
+    assert.equal((await lstat(join(options.outDir, 'main.js'))).isSymbolicLink(), false);
+    assert.match(await readFile(join(options.outDir, 'main.js'), 'utf8'), /Plain/);
+    assert.equal(sha256(await readFile(join(options.outDir, 'extension.zip'))), digest);
+    assert.deepEqual((await readdir(options.outDir)).sort(), ['extension.zip', 'main.js']);
+});
+
+test('lists inputs whose names contain a colon', async (context) => {
+    const main = `import { Alert, definePartnerExtension } from '@prepbusiness/ui-extensions';
+import { title } from './ui:helper.js';
+definePartnerExtension(() => () => [Alert({ id: 'alert', title, description: 'Main', tone: 'info' })]);`;
+    const directory = await fixture(context, [], { 'src/entry.js': main, 'src/ui:helper.js': `export const title = 'Helper';` });
+    // Metafile inputs are relative to esbuild's working directory, so bundle from the source directory.
+    const script = `import { bundleWorkerFiles } from ${JSON.stringify(resolve('dist/sdk/node/bundle.js'))};
+const { inputs } = await bundleWorkerFiles('entry.js', { tsconfig: ${JSON.stringify(resolve('tsconfig.json'))} });
+console.log(JSON.stringify(inputs));`;
+    const { stdout } = await run(process.execPath, ['--input-type=module', '-e', script], { cwd: join(directory, 'src') });
+
+    assert.ok(JSON.parse(stdout).includes(resolve(directory, 'src', 'ui:helper.js')));
 });
 
 test('packs in time zones west of UTC', async (context) => {

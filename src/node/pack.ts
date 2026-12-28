@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { zipSync } from 'fflate';
 import { bundleWorkerFiles } from './bundle.js';
@@ -31,7 +31,7 @@ export interface PackOptions {
     manifest?: string
     // Directory for the bundled entries and archive. Defaults to dist.
     outDir?: string
-    // Archive file name inside outDir. Defaults to extension.zip.
+    // Archive file name ending in .zip inside outDir. Defaults to extension.zip.
     archive?: string
     // Source module for an entry, keyed by the manifest entry name. Defaults to a .ts, .tsx or .js file
     // with the entry's name, or an index file in a directory with that name, beside the manifest.
@@ -127,7 +127,8 @@ async function fileId(path: string): Promise<string | undefined> {
         const { dev, ino } = await stat(path, { bigint: true });
         return `${dev}:${ino}`;
     } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        // Inputs from a non-file namespace, such as <stdin>, name no file.
+        if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return undefined;
         throw error;
     }
 }
@@ -159,15 +160,16 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
         if (!entries.includes(name)) throw new ReleaseError(`The manifest has no entry named ${name}.`);
     }
 
-    if (basename(archiveName) !== archiveName || archiveName === '.' || archiveName === '..' || entries.includes(archiveName)) {
-        throw new ReleaseError(`The archive name ${archiveName} must be a file name in the output directory that is not also an entry.`);
+    // A .zip name cannot be an entry, a source module or a configuration file such as tsconfig.json or package.json.
+    if (basename(archiveName) !== archiveName || !/^[^.].*\.zip$/i.test(archiveName)) {
+        throw new ReleaseError(`The archive name ${archiveName} must be a .zip file name in the output directory.`);
     }
 
     const resolved = entries.map(entry => sources[entry] ? resolve(sources[entry]) : findSource(dirname(manifestPath), entry));
 
     // Bundle every entry before writing anything, so the outputs can be checked against every file the build read.
     const bundles: Uint8Array[] = [];
-    const inputs = new Set([manifestPath]);
+    const inputs = new Set([manifestPath, ...(options.tsconfig ? [resolve(options.tsconfig)] : [])]);
     let totalEntryBytes = 0;
     for (const [index, entry] of entries.entries()) {
         const source = resolved[index]!;
@@ -221,7 +223,15 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
     const written = new Set<string>();
     for (const [path, bytes] of outputs) {
         if (await overwrites(path, written)) throw new ReleaseError(`Packing would overwrite ${path}. Choose another output directory or archive name.`);
-        await writeFile(path, bytes);
+        // Renaming a new file into place replaces a symlink at the destination rather than writing through it.
+        const temporary = join(outDir, `.${basename(path)}.${randomUUID()}.tmp`);
+        try {
+            await writeFile(temporary, bytes, { flag: 'wx' });
+            await rename(temporary, path);
+        } catch (error) {
+            await rm(temporary, { force: true });
+            throw error;
+        }
         written.add((await fileId(path))!);
     }
 

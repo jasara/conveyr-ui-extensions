@@ -15,22 +15,36 @@
         "./jsx-dev-runtime": {
             "types": "./dist/sdk/jsx-dev-runtime.d.ts",
             "import": "./dist/sdk/jsx-dev-runtime.js"
+        },
+        "./testing": {
+            "types": "./dist/sdk/node/testing.d.ts",
+            "import": "./dist/sdk/node/testing.js"
+        },
+        "./server": {
+            "types": "./dist/sdk/node/server.d.ts",
+            "import": "./dist/sdk/node/server.js"
         }
     },
-    "files": ["dist/sdk"],
+    "files": [
+        "dist/sdk"
+    ],
     "scripts": {
-        "check-types": "tsc --noEmit",
-        "build:listings": "npm run check-types && node scripts/build-listings.mjs",
-        "build": "npm run check-types && tsc -p tsconfig.sdk.json",
+        "check-types": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
+        "build:listings": "npm run build && node scripts/build-listings.mjs",
+        "build": "npm run check-types && tsc -p tsconfig.sdk.json && tsc -p tsconfig.node.json",
         "test": "npm run build && node --test tests/*.test.mjs",
         "sync:schema": "node scripts/sync-schema.mjs"
     },
     "dependencies": {
-        "@remote-dom/core": "^1.12.1"
+        "@remote-dom/core": "^1.12.1",
+        "esbuild": "^0.28.2",
+        "fflate": "^0.8.4"
     },
     "devDependencies": {
-        "esbuild": "^0.28.2",
-        "fflate": "^0.8.4",
+        "@types/node": "^22.20.8",
         "typescript": "^6.0.3"
+    },
+    "bin": {
+        "conveyr-ext": "./dist/sdk/node/cli.js"
     }
 }

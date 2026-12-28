@@ -119,6 +119,16 @@ function findSource(directory: string, entry: string): string {
     return source;
 }
 
+// esbuild reads tsconfig.json, jsconfig.json and package.json files above each input without listing them in its
+// metafile, so they are protected too.
+function configFiles(path: string): string[] {
+    const files: string[] = [];
+    for (let directory = dirname(path); ; directory = dirname(directory)) {
+        files.push(...['tsconfig.json', 'jsconfig.json', 'package.json'].map(name => join(directory, name)));
+        if (dirname(directory) === directory) return files;
+    }
+}
+
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
 // Identifies the file a path names, so symlinks, hard links and case-insensitive names compare equal.
@@ -165,6 +175,15 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
         throw new ReleaseError(`The archive name ${archiveName} must be a .zip file name in the output directory.`);
     }
 
+    // Entry names that differ only in case name one file on a case-insensitive file system, so the second write would
+    // replace the first. Reject them before anything is written.
+    const folded = new Map<string, string>();
+    for (const entry of entries) {
+        const other = folded.get(entry.toLowerCase());
+        if (other !== undefined) throw new ReleaseError(`The entries ${other} and ${entry} differ only in case. Give each entry a distinct name.`);
+        folded.set(entry.toLowerCase(), entry);
+    }
+
     const resolved = entries.map(entry => sources[entry] ? resolve(sources[entry]) : findSource(dirname(manifestPath), entry));
 
     // Bundle every entry before writing anything, so the outputs can be checked against every file the build read.
@@ -186,7 +205,10 @@ export async function pack(options: PackOptions = {}): Promise<PackResult> {
         }
 
         bundles.push(contents);
-        for (const path of [source, ...read]) inputs.add(path);
+        for (const path of [source, ...read]) {
+            inputs.add(path);
+            for (const config of configFiles(path)) inputs.add(config);
+        }
     }
 
     const archive: Record<string, Uint8Array> = { 'manifest.json': manifestBytes };

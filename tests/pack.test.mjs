@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { unzipSync } from 'fflate';
 import { createTestHost } from '../dist/sdk/node/testing.js';
@@ -169,6 +170,15 @@ definePartnerExtension(() => () => [Alert({ id: 'alert', title, description: 'Ma
     await assert.rejects(pack({ ...options, outDir: config, tsconfig: join(config, 'tsconfig.json') }), /would overwrite .*main\.js/);
     assert.equal(await readFile(join(config, 'tsconfig.json'), 'utf8'), settings);
 
+    // A tsconfig.json that esbuild discovers beside the entry is protected although esbuild's metafile omits it.
+    const discovered = join(directory, 'discovered');
+    await mkdir(join(discovered, 'out'), { recursive: true });
+    await writeFile(join(discovered, 'main.js'), main.replace('./helper.js', '../src/helper.js'));
+    await writeFile(join(discovered, 'out', 'main.js'), settings);
+    await symlink(resolve(discovered, 'out', 'main.js'), join(discovered, 'tsconfig.json'));
+    await assert.rejects(pack({ manifest, outDir: join(discovered, 'out'), sources: { 'main.js': join(discovered, 'main.js') } }), /would overwrite .*main\.js/);
+    assert.equal(await readFile(join(discovered, 'out', 'main.js'), 'utf8'), settings);
+
     // A symlinked output resolves to the entry source or the manifest.
     const linked = join(directory, 'linked');
     await mkdir(linked);
@@ -193,6 +203,17 @@ definePartnerExtension(() => () => [Alert({ id: 'alert', title, description: 'Ma
     assert.equal(JSON.parse(await readFile(manifest, 'utf8')).version, '1.2.3');
 });
 
+test('refuses entries that differ only in case before writing', async (context) => {
+    const directory = await fixture(context, [{ target: 'dashboard', entry: 'main.js' }], { 'main.js': sources.js });
+    const options = { manifest: join(directory, 'manifest.json'), outDir: join(directory, 'out') };
+    await pack(options);
+    const before = await readFile(join(options.outDir, 'main.js'));
+
+    await writeFile(options.manifest, JSON.stringify({ version: '1.2.3', protocol_version: 1, extensions: [{ target: 'dashboard', entry: 'main.js' }, { target: 'orders.index', entry: 'Main.js' }] }));
+    await assert.rejects(pack({ ...options, sources: { 'main.js': join(directory, 'main.js'), 'Main.js': join(directory, 'main.js') } }), /main\.js and Main\.js differ only in case/);
+    assert.deepEqual(await readFile(join(options.outDir, 'main.js')), before);
+});
+
 test('replaces a symlinked output rather than writing through it', async (context) => {
     const directory = await fixture(context, [{ target: 'dashboard', entry: 'main.js' }], { 'main.js': sources.js });
     const options = { manifest: join(directory, 'manifest.json'), outDir: join(directory, 'out') };
@@ -209,13 +230,14 @@ test('replaces a symlinked output rather than writing through it', async (contex
     assert.deepEqual((await readdir(options.outDir)).sort(), ['extension.zip', 'main.js']);
 });
 
-test('lists inputs whose names contain a colon', async (context) => {
+// Windows file names cannot contain a colon.
+test('lists inputs whose names contain a colon', { skip: process.platform === 'win32' }, async (context) => {
     const main = `import { Alert, definePartnerExtension } from '@prepbusiness/ui-extensions';
 import { title } from './ui:helper.js';
 definePartnerExtension(() => () => [Alert({ id: 'alert', title, description: 'Main', tone: 'info' })]);`;
     const directory = await fixture(context, [], { 'src/entry.js': main, 'src/ui:helper.js': `export const title = 'Helper';` });
     // Metafile inputs are relative to esbuild's working directory, so bundle from the source directory.
-    const script = `import { bundleWorkerFiles } from ${JSON.stringify(resolve('dist/sdk/node/bundle.js'))};
+    const script = `import { bundleWorkerFiles } from ${JSON.stringify(pathToFileURL(resolve('dist/sdk/node/bundle.js')).href)};
 const { inputs } = await bundleWorkerFiles('entry.js', { tsconfig: ${JSON.stringify(resolve('tsconfig.json'))} });
 console.log(JSON.stringify(inputs));`;
     const { stdout } = await run(process.execPath, ['--input-type=module', '-e', script], { cwd: join(directory, 'src') });

@@ -62,7 +62,7 @@ test('narrows each target and delivers every entity context', async () => {
 
 test('stubs declined and approved signatures and the partner request', async () => {
     const requests = [];
-    const host = await createTestHost('examples/settings/index.ts', {
+    const host = await createTestHost('examples/settings/index.tsx', {
         ...settings,
         globals: {
             async fetch(url, options) {
@@ -94,7 +94,7 @@ test('stubs declined and approved signatures and the partner request', async () 
 });
 
 test('network requests fail unless fetch is supplied', async () => {
-    const host = await createTestHost('examples/settings/index.ts', { ...settings, sign: () => signed });
+    const host = await createTestHost('examples/settings/index.tsx', { ...settings, sign: () => signed });
     await host.start();
     await host.input('instructions', 'Use paper');
     await host.click('save');

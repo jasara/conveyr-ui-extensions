@@ -277,7 +277,7 @@ test('enforces entry and archive size limits', async (context) => {
 
     await assert.rejects(run(process.execPath, [cli, 'pack', '--manifest', options.manifest, '--out', options.outDir, '--max-archive-bytes', String(bytes - 1)]), ({ code, stderr }) => {
         assert.equal(code, 1);
-        assert.match(stderr, /^conveyr-ext: extension\.zip is/);
+        assert.match(stderr, /^ui-ext: extension\.zip is/);
 
         return true;
     });
@@ -285,7 +285,7 @@ test('enforces entry and archive size limits', async (context) => {
 
 test('the CLI reports usage errors', async () => {
     const { stdout } = await run(process.execPath, [cli, '--help']);
-    assert.match(stdout, /Usage: conveyr-ext pack/);
+    assert.match(stdout, /Usage: ui-ext pack/);
 
     for (const [args, message] of [
         [['publish'], /Unknown command publish/],

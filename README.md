@@ -62,10 +62,10 @@ It follows Conveyr's verification order. It checks the `v1=` header format and c
 
 ## Package a release
 
-`conveyr-ext pack` bundles any version 1 release. It reads `manifest.json`, checks `protocol_version` is `1`, `version` is a numeric `x.y.z` version of at most 32 characters, every target is one of the nine supported targets and appears once, each entry is a `.js` file name at the archive root (targets may share one) and there are no unsupported keys, then bundles each entry into a self-contained classic Web Worker with esbuild. JSX uses the SDK's automatic runtime.
+`ui-ext pack` bundles any version 1 release. It reads `manifest.json`, checks `protocol_version` is `1`, `version` is a numeric `x.y.z` version of at most 32 characters, every target is one of the nine supported targets and appears once, each entry is a `.js` file name at the archive root (targets may share one) and there are no unsupported keys, then bundles each entry into a self-contained classic Web Worker with esbuild. JSX uses the SDK's automatic runtime.
 
 ```sh
-npx conveyr-ext pack --manifest manifest.json --out dist --define partnerOrigin='"https://api.partner.example"'
+npx ui-ext pack --manifest manifest.json --out dist --define partnerOrigin='"https://api.partner.example"'
 ```
 
 By default the source for `listing.js` is `listing.ts`, `listing.tsx` or `listing.js` beside the manifest, or an `index` file in a `listing` directory. Use `--source listing.js=src/listing.tsx` to choose another file. The output directory receives each bundled entry and `extension.zip`, which contains `manifest.json` and the entries at the archive root. The command prints the SHA-256 and size of every file and the archive. It enforces Conveyr's limits: 16 KiB for `manifest.json`, 1 MiB for each entry, 3 MiB for all entries combined and 1 MiB for the archive. Use `--max-entry-bytes`, `--max-total-bytes` and `--max-archive-bytes` to change the local limits, `--archive` to rename the ZIP (the name must end in `.zip`), `--tsconfig` to choose a configuration and `--no-minify` for readable output. Conveyr validates the release again when you submit it. `npm run build:listings` uses the same packager.
@@ -150,6 +150,6 @@ The SDK runs in a worker with an opaque origin and restrictive CSP. Bundle all i
 
 ## SDK development
 
-`npm run build` produces the SDK module, the `jsx-runtime`, `jsx-dev-runtime`, `server` and `testing` entry points, the `conveyr-ext` command and their declarations in `dist/sdk/`. The package is private. Use `npm pack` after building to test the SDK in another project. `npm test` builds the SDK and tests a temporary release without replacing your submission ZIP.
+`npm run build` produces the SDK module, the `jsx-runtime`, `jsx-dev-runtime`, `server` and `testing` entry points, the `ui-ext` command and their declarations in `dist/sdk/`. The package is private. Use `npm pack` after building to test the SDK in another project. `npm test` builds the SDK and tests a temporary release without replacing your submission ZIP.
 
 The host owns the shared version 1 schema. From this repository, run `npm run sync:schema -- /path/to/conveyr-ui` to refresh `src/schemaV1.ts` from a reviewed host checkout. Commit the generated snapshot with the SDK so builds stay reproducible. The JSX component types are inferred from the snapshot. If the schema adds an element, `npm run check-types` fails until it is exported from `src/components.ts`. Use `npm run sync:schema -- /path/to/conveyr-ui --check` to verify parity. Deploy the host before releasing an extension that uses new capabilities.

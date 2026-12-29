@@ -3,7 +3,7 @@ import { relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pack, ReleaseError } from './pack.js';
 
-const usage = `Usage: conveyr-ext pack [options]
+const usage = `Usage: ui-ext pack [options]
 
 Bundles each entry in a version 1 release manifest into a classic Web Worker and writes an upload-ready ZIP.
 
@@ -90,6 +90,6 @@ async function main(argv: string[]): Promise<void> {
 }
 
 main(process.argv.slice(2)).catch((error: unknown) => {
-    console.error(`conveyr-ext: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`ui-ext: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
 });

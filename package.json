@@ -45,6 +45,6 @@
         "typescript": "^6.0.3"
     },
     "bin": {
-        "conveyr-ext": "./dist/sdk/node/cli.js"
+        "ui-ext": "./dist/sdk/node/cli.js"
     }
 }

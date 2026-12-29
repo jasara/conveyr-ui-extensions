@@ -40,6 +40,7 @@ async function packedFile(context, name) {
 test('the package is configured for public publishing', () => {
     assert.equal(manifest.private, undefined);
     assert.deepEqual(manifest.publishConfig, { access: 'public' });
+    assert.equal(manifest.license, 'MIT');
     assert.equal(manifest.repository.url, 'git+https://github.com/jasara/conveyr-ui-extensions.git');
     assert.equal(manifest.scripts.prepack, 'npm test');
 });
@@ -51,7 +52,7 @@ test('the tarball ships only the built SDK and package metadata', async () => {
     }
 
     const targets = Object.values(manifest.exports).flatMap(Object.values);
-    for (const target of [...targets, manifest.bin['ui-ext']]) {
+    for (const target of [...targets, manifest.bin['ui-ext'], 'LICENSE']) {
         assert.ok(files.has(normalise(target)), `${target} is missing from the tarball`);
     }
 });

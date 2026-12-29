@@ -2,6 +2,7 @@
     "name": "@prepbusiness/ui-extensions",
     "version": "0.1.1",
     "description": "SDK and ui-ext packager for building Conveyr UI extensions",
+    "license": "MIT",
     "repository": {
         "type": "git",
         "url": "git+https://github.com/jasara/conveyr-ui-extensions.git"

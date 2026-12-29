@@ -1,6 +1,6 @@
 {
     "name": "@prepbusiness/ui-extensions",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "description": "SDK and ui-ext packager for building Conveyr UI extensions",
     "repository": {
         "type": "git",
@@ -53,6 +53,6 @@
         "typescript": "^6.0.3"
     },
     "bin": {
-        "ui-ext": "./dist/sdk/node/cli.js"
+        "ui-ext": "dist/sdk/node/cli.js"
     }
 }

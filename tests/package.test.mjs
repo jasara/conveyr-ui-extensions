@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
+import { gunzipSync } from 'node:zlib';
 
 const run = promisify(execFile);
 const manifest = JSON.parse(await readFile('package.json', 'utf8'));
@@ -14,6 +17,24 @@ async function packedFiles() {
     const { stdout } = await run('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { shell: process.platform === 'win32' });
     const [{ files }] = JSON.parse(stdout);
     return new Map(files.map(file => [file.path, file.mode]));
+}
+
+// Reads one file from the packed tarball, which holds 512-byte tar headers followed by padded contents.
+async function packedFile(context, name) {
+    const destination = await mkdtemp(join(tmpdir(), 'ui-ext-pack-'));
+    context.after(() => rm(destination, { recursive: true, force: true }));
+    const { stdout } = await run('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', destination], { shell: process.platform === 'win32' });
+    const [{ filename }] = JSON.parse(stdout);
+    const tarball = gunzipSync(await readFile(join(destination, filename)));
+
+    for (let offset = 0; offset + 512 <= tarball.length;) {
+        const path = tarball.toString('utf8', offset, offset + 100).replace(/\0.*$/s, '');
+        const size = parseInt(tarball.toString('utf8', offset + 124, offset + 136), 8) || 0;
+        if (path === `package/${name}`) return tarball.toString('utf8', offset + 512, offset + 512 + size);
+        offset += 512 + Math.ceil(size / 512) * 512;
+    }
+
+    assert.fail(`${name} is missing from the tarball`);
 }
 
 test('the package is configured for public publishing', () => {
@@ -41,6 +62,14 @@ test('the ui-ext bin is an executable node script', async () => {
 
     assert.equal(files.get(bin) & 0o111, 0o111);
     assert.match(await readFile(bin, 'utf8'), /^#!\/usr\/bin\/env node\n/);
+});
+
+// npm publish rewrites a bin path it would clean, such as one with a ./ prefix, and warns that it was invalid.
+test('the packed package.json keeps the ui-ext bin as npm would normalise it', async (context) => {
+    const packed = JSON.parse(await packedFile(context, 'package.json'));
+
+    assert.deepEqual(packed.bin, { 'ui-ext': 'dist/sdk/node/cli.js' });
+    assert.deepEqual(packed.bin, manifest.bin);
 });
 
 test('the release publishes only when the tag matches the package version', { skip: process.platform === 'win32' && 'the check runs in a POSIX shell' }, async () => {

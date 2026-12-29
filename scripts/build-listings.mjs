@@ -9,7 +9,7 @@ if (!origin || !URL.canParse(origin) || new URL(origin).protocol !== 'https:' ||
 await pack({
     manifest: 'examples/listings/manifest.json',
     outDir: output,
-    sources: { 'listing.js': 'examples/listings/index.ts', 'settings.js': 'examples/settings/index.ts' },
+    sources: { 'listing.js': 'examples/listings/index.tsx', 'settings.js': 'examples/settings/index.tsx' },
     define: { partnerOrigin: JSON.stringify(origin) },
     tsconfig: 'tsconfig.json',
 });

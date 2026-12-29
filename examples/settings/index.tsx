@@ -1,4 +1,4 @@
-import { definePartnerExtension, fetchConveyrSignature, SignatureError } from '@prepbusiness/ui-extensions';
+import { Alert, defineExtension, fetchConveyrSignature, Input, PrimaryButton, SignatureError } from '@prepbusiness/ui-extensions';
 
 declare const partnerOrigin: string;
 
@@ -8,7 +8,7 @@ const prompt = preview
     ? 'Demo only. Conveyr signs the request, but no information is sent to a partner or saved.'
     : 'These instructions apply to shipments packed by your partner.';
 
-definePartnerExtension(() => {
+defineExtension('app.settings', () => {
     let instructions = '';
     let feedback = prompt;
     let complete = false;
@@ -54,26 +54,24 @@ definePartnerExtension(() => {
         }
     }
 
-    return () => [
-        {
-            id: 'details', element: 'Alert',
-            properties: { title: 'Packing preferences', description: feedback, tone: complete ? 'success' : 'info' },
-        },
-        {
-            id: 'instructions', element: 'Input',
-            properties: { label: 'Packing instructions', hint: 'Up to 200 characters', modelValue: instructions, disabled: busy },
-            onInput(value) {
-                if (busy) return;
+    return () => (
+        <>
+            <Alert id="details" title="Packing preferences" description={feedback} tone={complete ? 'success' : 'info'} />
+            <Input
+                id="instructions"
+                label="Packing instructions"
+                hint="Up to 200 characters"
+                modelValue={instructions}
+                disabled={busy}
+                onInput={(value) => {
+                    if (busy) return;
 
-                instructions = value;
-                feedback = prompt;
-                complete = false;
-            },
-        },
-        {
-            id: 'save', element: 'PrimaryButton',
-            properties: { text: preview ? 'Simulate save' : 'Save settings', disabled: !canSubmit() },
-            onClick: submit,
-        },
-    ];
+                    instructions = value;
+                    feedback = prompt;
+                    complete = false;
+                }}
+            />
+            <PrimaryButton id="save" text={preview ? 'Simulate save' : 'Save settings'} disabled={!canSubmit()} onClick={submit} />
+        </>
+    );
 });

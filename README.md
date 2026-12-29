@@ -2,8 +2,8 @@
 
 The example release contains two independent Web Workers.
 
-- [Listing details](examples/listings/index.ts) displays the title, SKU and sync status supplied by Conveyr when a merchant opens the app in the listing dock. It makes no requests and has no editing controls. The host sends these fields only on `listing.details` with the `listings.read` permission. Without that permission the worker explains why the details are unavailable.
-- [App settings](examples/settings/index.ts) opens a full page for a connected merchant owner to edit packing instructions. This worker receives no listing data. It requests a signature only when the user submits the form.
+- [Listing details](examples/listings/index.tsx) displays the title, SKU and sync status supplied by Conveyr when a merchant opens the app in the listing dock. It makes no requests and has no editing controls. The host sends these fields only on `listing.details` with the `listings.read` permission. Without that permission the worker explains why the details are unavailable.
+- [App settings](examples/settings/index.tsx) opens a full page for a connected merchant owner to edit packing instructions. This worker receives no listing data. It requests a signature only when the user submits the form.
 
 ## Build the extension
 
@@ -97,7 +97,7 @@ test('adds a note', async () => {
 
 ## Write an extension
 
-Start with `examples/listings/index.ts`. Import `definePartnerExtension` from `@prepbusiness/ui-extensions` and pass a setup function. Each worker gets its own closure. Return a function that creates a fresh array of component descriptions from the current state.
+Start with `examples/listings/index.tsx`. Import `defineExtension` and the UI Library components from `@prepbusiness/ui-extensions`, then pass the target and a setup function. Each worker gets its own closure. Return a function that renders JSX from the current state. [The settings example](examples/settings/index.tsx) keeps form state in the closure and submits a signed request.
 
 ### Targets and context
 
@@ -121,7 +121,7 @@ Partners can write the same components in JSX. The runtime has no dependencies. 
 { "compilerOptions": { "jsx": "react-jsx", "jsxImportSource": "@prepbusiness/ui-extensions" } }
 ```
 
-Import each UI Library component by name. Their props, `onClick` and `onInput` handlers, default children and named `slots` are inferred from the schema. See [the order example](examples/orders/index.tsx).
+Import each UI Library component by name. Their props, `onClick` and `onInput` handlers, default children and named `slots` are inferred from the schema. See [the order example](examples/orders/index.tsx) and the listing and settings examples.
 
 ```tsx
 import { Card, defineExtension, PrimaryButton } from '@prepbusiness/ui-extensions';

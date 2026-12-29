@@ -7,6 +7,7 @@ import { RemoteReceiver } from '@remote-dom/core/receivers';
 import { unzipSync } from 'fflate';
 
 const origin = 'https://partner.example';
+const sources = { 'listing.js': 'examples/listings/index.tsx', 'settings.js': 'examples/settings/index.tsx' };
 const signed = { body: '{ "signed": true }', signature: 'v1=' + 'a'.repeat(64) };
 
 async function buildRelease(context, destination = origin) {
@@ -45,8 +46,9 @@ function startWorker(bundle) {
     });
     const send = data => Promise.all([...handlers].map(handle => handle({ data })));
     const props = id => receiver.get({ id }).properties;
+    const roots = () => receiver.root.children.map(({ id, element }) => [id, element]);
 
-    return { send, props, messages, requests, receiver };
+    return { send, props, roots, messages, requests, receiver };
 }
 
 test('the release separates the read-only listing from partner settings', async (context) => {
@@ -61,10 +63,14 @@ test('the release separates the read-only listing from partner settings', async 
         { target: 'app.settings', entry: 'settings.js' },
     ]);
 
-    const { send, props, messages, requests, receiver } = startWorker(files['listing.js']);
+    for (const { target, entry } of manifest.extensions) {
+        assert.ok((await readFile(sources[entry], 'utf8')).includes(`defineExtension('${target}',`), `${entry} renders ${target}`);
+    }
+
+    const { send, props, roots, messages, requests } = startWorker(files['listing.js']);
     await send({ type: 'start', listing: { sku: 'MUG', title: 'Blue mug', status: 'synced' } });
 
-    assert.equal(receiver.root.children.length, 1);
+    assert.deepEqual(roots(), [['listing', 'Alert']]);
     assert.equal(props('listing').title, 'Blue mug');
     assert.match(props('listing').description, /MUG.*synced/);
     assert.deepEqual(messages, []);
@@ -77,8 +83,9 @@ test('the release separates the read-only listing from partner settings', async 
 
 test('the settings worker retains declined edits and forwards only the signed setting', async (context) => {
     const files = await buildRelease(context);
-    const { send, props, messages, requests } = startWorker(files['settings.js']);
+    const { send, props, roots, messages, requests } = startWorker(files['settings.js']);
     await send({ type: 'start' });
+    assert.deepEqual(roots(), [['details', 'Alert'], ['instructions', 'Input'], ['save', 'PrimaryButton']]);
     assert.equal(props('save').disabled, true);
     await send({ type: 'input', id: 'instructions', value: 'a'.repeat(201) });
     assert.equal(props('save').disabled, true);
